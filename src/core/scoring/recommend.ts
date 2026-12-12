@@ -1,3 +1,4 @@
+import { usableChannelName } from '../youtube/channel-name';
 import { DAY_MS } from '../settings';
 import type { HistoryEntry } from '../types';
 import { formatWhen } from '../time';
@@ -60,14 +61,16 @@ export function recommendChannels(options: RecommendOptions): Recommendation[] {
     if (!previous || (previous.watchedAt ?? 0) < entry.watchedAt) videos.set(entry.videoId, entry);
 
     const meta = names.get(entry.channelId);
+    const named = usableChannelName(entry.channelName, entry.channelId);
     if (!meta || entry.watchedAt >= meta.seenAt) {
       names.set(entry.channelId, {
-        name: entry.channelName || meta?.name || entry.channelId,
+        name: named || (meta && usableChannelName(meta.name, entry.channelId)) || entry.channelId,
         avatarUrl: entry.channelAvatarUrl || meta?.avatarUrl,
         seenAt: entry.watchedAt,
       });
-    } else if (!meta.avatarUrl && entry.channelAvatarUrl) {
-      meta.avatarUrl = entry.channelAvatarUrl;
+    } else {
+      if (named && !usableChannelName(meta.name, entry.channelId)) meta.name = named;
+      if (!meta.avatarUrl && entry.channelAvatarUrl) meta.avatarUrl = entry.channelAvatarUrl;
     }
   }
 

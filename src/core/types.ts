@@ -144,4 +144,6 @@ export interface YouTubeSession {
   historyPage(continuation?: string): Promise<HistoryPage>;
   subscribe(channelId: string, params?: string): Promise<void>;
   unsubscribe(channelId: string, params?: string): Promise<void>;
+  /** Display name for a channel id, used when history did not include one. */
+  channelTitle?(channelId: string): Promise<string | undefined>;
 }

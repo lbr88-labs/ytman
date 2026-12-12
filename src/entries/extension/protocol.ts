@@ -5,7 +5,8 @@ export type SessionCall =
   | { op: 'uploads'; channelId: string; continuation?: string }
   | { op: 'history'; continuation?: string }
   | { op: 'subscribe'; channelId: string; params?: string }
-  | { op: 'unsubscribe'; channelId: string; params?: string };
+  | { op: 'unsubscribe'; channelId: string; params?: string }
+  | { op: 'channelTitle'; channelId: string };
 
 export interface SessionResult {
   ok: boolean;
@@ -21,4 +22,5 @@ export const SESSION_OPS = new Set<SessionCall['op']>([
   'history',
   'subscribe',
   'unsubscribe',
+  'channelTitle',
 ]);

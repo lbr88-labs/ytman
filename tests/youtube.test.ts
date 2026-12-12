@@ -465,4 +465,61 @@ describe('YouTube session auth and parsing', () => {
     expect(history.entries.every((entry) => !entry.channelName?.includes('20 minutes'))).toBe(true);
     expect(history.entries.every((entry) => entry.channelName !== accessibility)).toBe(true);
   });
+
+  it('reads the channel name from a metadata row when the browse id is only on the avatar', () => {
+    const title = "Microsoft's ASP.net vulnerability: NemesiIS";
+    const channelId = 'UC9-y-6csu5WGm29I7JjWpNA';
+    const history = parseHistoryPage(
+      {
+        contents: {
+          sectionListRenderer: {
+            contents: [
+              {
+                itemSectionRenderer: {
+                  contents: [
+                    {
+                      lockupViewModel: {
+                        contentId: 'siblingname',
+                        contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                        rendererContext: {
+                          accessibilityContext: { label: `${title} - Computerphile 20 minutes` },
+                          commandContext: { onTap: { innertubeCommand: { watchEndpoint: { videoId: 'siblingname' } } } },
+                        },
+                        metadata: {
+                          lockupMetadataViewModel: {
+                            title: { content: title },
+                            image: {
+                              decoratedAvatarViewModel: {
+                                rendererContext: {
+                                  commandContext: {
+                                    onTap: { innertubeCommand: { browseEndpoint: { browseId: channelId } } },
+                                  },
+                                },
+                              },
+                            },
+                            metadata: {
+                              contentMetadataViewModel: {
+                                metadataRows: [
+                                  { metadataParts: [{ text: { content: 'Computerphile' } }] },
+                                  { metadataParts: [{ text: { content: '12h ago' }, accessibilityLabel: '12 hours ago' }] },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+      NOW,
+    );
+    expect(history.entries[0]?.channelId).toBe(channelId);
+    expect(history.entries[0]?.channelName).toBe('Computerphile');
+    expect(history.entries[0]?.channelName).not.toMatch(/^UC/);
+  });
 });

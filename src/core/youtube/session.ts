@@ -1,7 +1,8 @@
 import { withRetries } from '../net/retry';
-import type { HistoryPage, SessionInfo, SubscriptionPage, UploadsPage, YouTubeSession } from '../types';
+import type { HistoryPage, Json, SessionInfo, SubscriptionPage, UploadsPage, YouTubeSession } from '../types';
 import { buildAuthorizationHeader, parseDataSyncId, readSidCookies, resolveUserSessionId } from './auth';
 import { YouTubeRequestError, isRetryableError } from './errors';
+import { parseChannelHeaderName, parseRssChannelName } from './channel-name';
 import {
   DEFAULT_SUBSCRIBE_PARAMS,
   HISTORY_BROWSE_ID,
@@ -157,6 +158,25 @@ export function createPageSession(env: PageEnv): YouTubeSession {
       const body: Record<string, unknown> = { channelIds: [channelId] };
       if (params) body.params = params;
       await post('subscription/unsubscribe', body);
+    },
+    async channelTitle(channelId: string): Promise<string | undefined> {
+      try {
+        const response = await fetchImpl(`${env.origin}/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`, {
+          credentials: 'include',
+        });
+        if (response.ok) {
+          const name = parseRssChannelName(await response.text());
+          if (name) return name;
+        }
+      } catch {
+        /* RSS is a convenience. The channel page is the fallback. */
+      }
+      try {
+        const page = (await post('browse', { browseId: channelId })) as Json;
+        return parseChannelHeaderName(page);
+      } catch {
+        return undefined;
+      }
     },
   };
 }

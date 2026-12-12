@@ -1,3 +1,4 @@
+import { enrichHistoryNames, missingChannelName } from '../core/youtube/channel-name';
 import { computeCoverage, emptyCoverage } from '../core/scoring/coverage';
 import { UPLOAD_CACHE_TTL_MS, UPLOAD_FETCH_LIMIT } from '../core/settings';
 import type { YtmanRepository } from '../core/storage/repository';
@@ -137,6 +138,7 @@ export class ScanService {
     );
     if (this.checkpoint.phase === 'done' && channels.length) this.status = 'done';
     this.emit();
+    void this.enrichMissingNames();
   }
 
   pause(): void {
@@ -322,6 +324,19 @@ export class ScanService {
     }
   }
 
+  private async enrichMissingNames(): Promise<void> {
+    const lookup = this.deps.session.channelTitle;
+    if (!lookup) return;
+    const needs = this.history.some((entry) => entry.channelId && missingChannelName(entry.channelName, entry.channelId));
+    if (!needs) return;
+    const enriched = await enrichHistoryNames(this.history, (channelId) => lookup(channelId));
+    const updates = enriched.filter((entry, index) => entry.channelName !== this.history[index]?.channelName);
+    if (!updates.length) return;
+    await this.deps.repo.saveHistoryEntries(updates);
+    this.history = enriched;
+    this.emit();
+  }
+
   private async refreshCoverage(flags: CoverageFlags): Promise<void> {
     await this.deps.repo.saveCoverageFlags(flags);
     this.coverage = computeCoverage(this.history, flags, this.now());
@@ -365,6 +380,7 @@ export class ScanService {
       pages += 1;
       await this.pace();
     }
+    await this.enrichMissingNames();
     if (!historyPaused && this.checkpoint.historyScanned >= this.deps.getSettings().historyScanLimit) {
       const flags = (await this.deps.repo.getCoverageFlags()) ?? {
         exhausted: false,

@@ -217,9 +217,27 @@ function videoFromLockup(lockup: { [key: string]: Json }, now: number): ParsedVi
     thumbnailUrl: bestThumbnail(image) ?? `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
     percentWatched: findProgress(lockup),
     channelId: channel.channelId,
-    channelName: channel.channelName,
+    channelName: metadataRowByline(lockup, title) || channel.channelName,
     channelAvatarUrl: channel.avatarUrl,
   };
+}
+
+/**
+ * History lockups keep the channel title in a metadata row that often does not
+ * contain the browse id. The id lives on a sibling avatar link.
+ */
+function metadataRowByline(lockup: { [key: string]: Json }, title: string): string | undefined {
+  const rows = dig(lockup, 'metadata', 'lockupMetadataViewModel', 'metadata', 'contentMetadataViewModel', 'metadataRows');
+  if (!Array.isArray(rows)) return undefined;
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row) || !Array.isArray(row.metadataParts)) continue;
+    for (const part of row.metadataParts) {
+      if (!part || typeof part !== 'object' || Array.isArray(part)) continue;
+      const text = textValue(part.text);
+      if (isChannelByline(text, title)) return text;
+    }
+  }
+  return undefined;
 }
 
 export function extractVideo(node: Json | undefined, now: number): VideoItem | null {

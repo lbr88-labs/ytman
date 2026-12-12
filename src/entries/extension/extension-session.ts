@@ -25,5 +25,9 @@ export function createExtensionSession(): YouTubeSession {
     async unsubscribe(channelId, params) {
       await call({ op: 'unsubscribe', channelId, params });
     },
+    async channelTitle(channelId) {
+      const data = await call<{ name?: string | null }>({ op: 'channelTitle', channelId });
+      return data?.name || undefined;
+    },
   };
 }

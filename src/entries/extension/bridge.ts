@@ -47,6 +47,8 @@ if (!pageWindow.__ytmanBridge) {
       case 'unsubscribe':
         await api.unsubscribe(call.channelId, call.params);
         return { unsubscribed: call.channelId };
+      case 'channelTitle':
+        return { name: (await api.channelTitle?.(call.channelId)) ?? null };
       default:
         throw new Error('Unknown ytman request');
     }
