@@ -102,45 +102,52 @@ function findPublishedText(node: Json | undefined, now: number): string {
   return best;
 }
 
-function looksLikeChannelName(text: string, title: string): boolean {
+const DURATION_TAIL = /\d[\d\s,:.-]*\b(?:hours?|hrs?|minutes?|mins?|seconds?|secs?|min|sec|hr)\b\s*$/i;
+
+/** A channel byline, not the video title and not the card accessibility string that appends a duration. */
+function isChannelByline(text: string, title: string): boolean {
   const value = text.trim();
-  if (!value || value.length > 80 || value === title) return false;
+  if (!value || value.length > 80) return false;
+  const titleText = title.trim();
+  if (titleText && titleText !== 'Untitled' && value.toLowerCase().includes(titleText.toLowerCase())) return false;
+  if (DURATION_TAIL.test(value)) return false;
   if (parseRelativeLabel(value, 0)) return false;
   if (/\bviews?\b|\bwatching\b|\bsubscribers?\b/i.test(value)) return false;
   if (/^[\d.,]+[KMB]?$/i.test(value)) return false;
   return true;
 }
 
-function labelCandidates(obj: { [key: string]: Json }): string[] {
-  return [
-    textValue(obj.accessibilityLabel),
-    textValue(obj.accessibilityText),
-    textValue(dig(obj, 'accessibilityContext', 'label')),
-    textValue(dig(obj, 'rendererContext', 'accessibilityContext', 'label')),
-    textValue(obj.text),
-    textValue(dig(obj, 'title', 'content')),
-    textValue(obj.title),
-  ].filter((value, index, all) => value && all.indexOf(value) === index);
-}
-
 /**
- * History lockups often put the channel title on the avatar accessibility label
- * (or a metadata part) next to the browse id, not in ownerText.
+ * History lockups put the channel title on the byline (or the avatar) next to the
+ * browse id. The card's accessibility label is the video title plus duration, so
+ * that string is never used as the channel name.
  */
 function extractChannelRef(node: Json | undefined, title: string): { channelId?: string; channelName?: string; avatarUrl?: string } {
   let channelId: string | undefined;
   let channelName: string | undefined;
   let avatarUrl: string | undefined;
+  let nameRank = 99;
+  const consider = (name: string, rank: number) => {
+    if (!isChannelByline(name, title) || rank >= nameRank) return;
+    channelName = name.trim();
+    nameRank = rank;
+  };
   walk(node, (obj) => {
     const id = findBrowseId(obj);
     if (!id) return false;
     if (!channelId) channelId = id;
-    if (!channelName) {
-      for (const label of labelCandidates(obj)) {
-        if (looksLikeChannelName(label, title)) {
-          channelName = label;
-          break;
-        }
+    const describesVideo = findWatchId(obj) != null;
+    for (const text of [textValue(obj.text), textValue(obj.simpleText), textValue(obj.content)]) {
+      if (text) consider(text, describesVideo ? 6 : 1);
+    }
+    if (!describesVideo) {
+      for (const label of [
+        textValue(obj.accessibilityLabel),
+        textValue(obj.accessibilityText),
+        textValue(dig(obj, 'accessibilityContext', 'label')),
+        textValue(dig(obj, 'rendererContext', 'accessibilityContext', 'label')),
+      ]) {
+        if (label) consider(label, 3);
       }
     }
     if (!avatarUrl) {

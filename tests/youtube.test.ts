@@ -389,4 +389,80 @@ describe('YouTube session auth and parsing', () => {
     });
     expect(history.entries[0].sectionLabel).toBe('Today');
   });
+
+  it('uses the history byline for the channel name, not the video accessibility label', () => {
+    const title = "Microsoft's ASP.net vulnerability: NemesiIS";
+    const accessibility = `${title} - Computerphile 20 minutes`;
+    const channelId = 'UC9-y-6csu5WGm29I7JjWpNA';
+    const history = parseHistoryPage(
+      {
+        contents: {
+          sectionListRenderer: {
+            contents: [
+              {
+                itemSectionRenderer: {
+                  header: { itemSectionHeaderRenderer: { title: { simpleText: 'Today' } } },
+                  contents: [
+                    {
+                      lockupViewModel: {
+                        contentId: 'nemesiisvid',
+                        contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                        rendererContext: {
+                          accessibilityContext: { label: accessibility },
+                          commandContext: {
+                            onTap: { innertubeCommand: { watchEndpoint: { videoId: 'nemesiisvid' } } },
+                          },
+                        },
+                        metadata: {
+                          lockupMetadataViewModel: {
+                            title: { content: title },
+                            metadata: {
+                              contentMetadataViewModel: {
+                                metadataRows: [
+                                  {
+                                    metadataParts: [
+                                      {
+                                        text: { content: 'Computerphile' },
+                                        navigationEndpoint: { browseEndpoint: { browseId: channelId } },
+                                      },
+                                    ],
+                                  },
+                                  {
+                                    metadataParts: [{ text: { content: '8y ago' }, accessibilityLabel: '8 years ago' }],
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                    {
+                      videoRenderer: {
+                        videoId: 'nemesiisvr1',
+                        title: {
+                          simpleText: title,
+                          accessibility: { accessibilityData: { label: accessibility } },
+                        },
+                        longBylineText: { simpleText: 'Computerphile' },
+                        shortBylineText: { simpleText: 'Computerphile' },
+                        ownerText: {
+                          runs: [{ text: 'Computerphile', navigationEndpoint: { browseEndpoint: { browseId: channelId } } }],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+      NOW,
+    );
+    expect(history.entries.map((entry) => entry.channelName)).toEqual(['Computerphile', 'Computerphile']);
+    expect(history.entries.every((entry) => entry.channelId === channelId)).toBe(true);
+    expect(history.entries.every((entry) => !entry.channelName?.includes('20 minutes'))).toBe(true);
+    expect(history.entries.every((entry) => entry.channelName !== accessibility)).toBe(true);
+  });
 });
