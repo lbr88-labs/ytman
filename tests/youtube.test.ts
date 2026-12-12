@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildAuthorizationHeader, parseDataSyncId, readCookie, resolveUserSessionId } from '../src/core/youtube/auth';
 import { createPageSession } from '../src/core/youtube/session';
 import { parseHistoryPage, parseSubscriptionPage, parseUploadsPage } from '../src/core/youtube/parse';
-import { parseHistoryHeader, parseRelativeTime } from '../src/core/time';
+import { parseHistoryHeader, parseRelativeLabel, parseRelativeTime } from '../src/core/time';
 import { toCsv } from '../src/core/export/table';
 import { sanitizeSettings } from '../src/core/settings';
 
@@ -210,7 +210,17 @@ describe('YouTube session auth and parsing', () => {
 
   it('parses relative dates and history section labels', () => {
     expect(parseRelativeTime('3 hours ago', NOW)).toBe(NOW - 3 * 3_600_000);
+    expect(parseRelativeTime('3 weeks ago', NOW)).toBe(NOW - 21 * 86_400_000);
+    expect(parseRelativeTime('Streamed 1 month ago', NOW)).toBe(NOW - 30 * 86_400_000);
     expect(parseRelativeTime('Streamed 2 days ago', NOW)).toBe(NOW - 2 * 86_400_000);
+    expect(parseRelativeTime('4d ago', NOW)).toBe(NOW - 4 * 86_400_000);
+    expect(parseRelativeTime('2w ago', NOW)).toBe(NOW - 14 * 86_400_000);
+    expect(parseRelativeTime('1mo ago', NOW)).toBe(NOW - 30 * 86_400_000);
+    expect(parseRelativeTime('13y ago', NOW)).toBe(NOW - 13 * 365 * 86_400_000);
+    expect(parseRelativeTime('45m ago', NOW)).toBe(NOW - 45 * 60_000);
+    expect(parseRelativeLabel('4d ago', NOW)?.display).toBe('4 days ago');
+    expect(parseRelativeLabel('1mo ago', NOW)?.display).toBe('1 month ago');
+    expect(parseRelativeLabel('4 days ago', NOW)?.display).toBe('4 days ago');
     expect(parseHistoryHeader('Yesterday', NOW)).toBe(NOW - 86_400_000);
     const friday = new Date(parseHistoryHeader('Friday', NOW) ?? 0);
     expect(friday.getDay()).toBe(5);
@@ -243,5 +253,140 @@ describe('YouTube session auth and parsing', () => {
     expect(csv).toContain("'=cmd");
     expect(sanitizeSettings({ lookback: 99, minSkipPercent: -4, query: 'ok' }).lookback).toBe(50);
     expect(sanitizeSettings({ lookback: 3 }).lookback).toBe(10);
+  });
+
+  it('reads abbreviated channel-grid dates and history lockup channel names', () => {
+    const uploads = parseUploadsPage(
+      {
+        contents: [
+          {
+            richItemRenderer: {
+              content: {
+                lockupViewModel: {
+                  contentId: 'lockupvideo',
+                  contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                  metadata: {
+                    lockupMetadataViewModel: {
+                      title: { content: 'Stealth is so much weirder than I thought...' },
+                      metadata: {
+                        contentMetadataViewModel: {
+                          metadataRows: [
+                            {
+                              metadataParts: [
+                                { text: { content: '7.9M' }, accessibilityLabel: '7.9 million views' },
+                                { text: { content: '4d ago' }, accessibilityLabel: '4 days ago' },
+                              ],
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          {
+            videoRenderer: {
+              videoId: 'oldvideo13y',
+              title: { simpleText: 'An older one' },
+              publishedTimeText: { simpleText: '13y ago' },
+              ownerText: {
+                runs: [
+                  {
+                    text: 'Computerphile',
+                    navigationEndpoint: { browseEndpoint: { browseId: 'UC9-y-6csu5WGm29I7JjWpNA' } },
+                  },
+                ],
+              },
+            },
+          },
+          {
+            gridVideoRenderer: {
+              videoId: 'gridvideo01',
+              title: { runs: [{ text: 'Grid upload' }] },
+              publishedTimeText: { simpleText: 'Streamed 1 month ago' },
+            },
+          },
+        ],
+      },
+      NOW,
+    );
+    const lockup = uploads.videos.find((video) => video.videoId === 'lockupvideo');
+    expect(lockup?.publishedText).toBe('4 days ago');
+    expect(lockup?.publishedAt).toBe(NOW - 4 * 86_400_000);
+    const classic = uploads.videos.find((video) => video.videoId === 'oldvideo13y');
+    expect(classic?.publishedText).toBe('13 years ago');
+    expect(classic?.publishedAt).toBe(NOW - 13 * 365 * 86_400_000);
+    expect(classic?.channelName).toBe('Computerphile');
+    expect(uploads.videos.find((video) => video.videoId === 'gridvideo01')?.publishedText).toBe('Streamed 1 month ago');
+
+    const history = parseHistoryPage(
+      {
+        contents: {
+          sectionListRenderer: {
+            contents: [
+              {
+                itemSectionRenderer: {
+                  header: { itemSectionHeaderRenderer: { title: { simpleText: 'Today' } } },
+                  contents: [
+                    {
+                      lockupViewModel: {
+                        contentId: 'historyvid1',
+                        contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                        metadata: {
+                          lockupMetadataViewModel: {
+                            title: { content: 'Characters, Symbols and the Unicode Miracle' },
+                            image: {
+                              decoratedAvatarViewModel: {
+                                avatar: {
+                                  avatarViewModel: {
+                                    image: { sources: [{ url: 'https://yt3.ggpht.com/computerphile.jpg', width: 68 }] },
+                                  },
+                                },
+                                rendererContext: {
+                                  accessibilityContext: { label: 'Computerphile' },
+                                  commandContext: {
+                                    onTap: {
+                                      innertubeCommand: {
+                                        browseEndpoint: { browseId: 'UC9-y-6csu5WGm29I7JjWpNA' },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                            metadata: {
+                              contentMetadataViewModel: {
+                                metadataRows: [
+                                  {
+                                    metadataParts: [
+                                      { text: { content: '2w ago' }, accessibilityLabel: '2 weeks ago' },
+                                    ],
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+      NOW,
+    );
+    expect(history.entries[0]).toMatchObject({
+      videoId: 'historyvid1',
+      title: 'Characters, Symbols and the Unicode Miracle',
+      channelId: 'UC9-y-6csu5WGm29I7JjWpNA',
+      channelName: 'Computerphile',
+      channelAvatarUrl: 'https://yt3.ggpht.com/computerphile.jpg',
+    });
+    expect(history.entries[0].sectionLabel).toBe('Today');
   });
 });

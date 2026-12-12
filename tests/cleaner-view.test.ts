@@ -90,4 +90,34 @@ describe('cleaner filters, whitelist, and would-have-watched ordering', () => {
     const zero = render();
     expect(zero.rows.find((row) => row.name === 'Beta')?.zeroWatched).toBe(true);
   });
+
+  it('says date unavailable after a scan that did not include publish dates, and not scanned before that', () => {
+    const undated = videos(2, 'c').map((video) => ({ ...video, publishedText: '', publishedAt: null }));
+    const scanned = buildCleanerView({
+      channels: [channel('UCgamma0000000000000000', 'Gamma')],
+      videosByChannel: new Map([['UCgamma0000000000000000', cache('UCgamma0000000000000000', undated)]]),
+      watchedIds: new Set(),
+      wouldWatchIds: new Set(),
+      whitelist: new Set(),
+      coverage: exhausted,
+      settings: { ...DEFAULT_SETTINGS, quickFilter: 'all', lookback: 10 },
+      now: NOW,
+    });
+    expect(scanned.rows[0].latestUploadLabel).toBe('Date unavailable');
+    expect(scanned.rows[0].videos[0].publishedLabel).toBe('Unknown date');
+    const pending = render();
+    const alpha = pending.rows.find((row) => row.name === 'Alpha');
+    expect(alpha?.latestUploadLabel).not.toBe('Not scanned');
+    const missing = buildCleanerView({
+      channels: [channel('UCdelta0000000000000000', 'Delta')],
+      videosByChannel: new Map(),
+      watchedIds: new Set(),
+      wouldWatchIds: new Set(),
+      whitelist: new Set(),
+      coverage: exhausted,
+      settings: { ...DEFAULT_SETTINGS, quickFilter: 'all' },
+      now: NOW,
+    });
+    expect(missing.rows[0].latestUploadLabel).toBe('Not scanned');
+  });
 });

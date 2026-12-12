@@ -1,5 +1,5 @@
 import type { HistoryEntry, HistoryPage, Json, ParsedChannel, SubscriptionPage, UploadsPage, VideoItem } from '../types';
-import { parseHistoryHeader, parseRelativeTime } from '../time';
+import { parseHistoryHeader, parseRelativeLabel, parseRelativeTime } from '../time';
 import { bestThumbnail, dig, isChannelId, isVideoId, readText, walk } from './text';
 
 export const VIDEOS_TAB_PARAMS = 'EgZ2aWRlb3PyBgQKAjoA';
@@ -57,20 +57,103 @@ function findProgress(node: Json | undefined): number | null {
   return found;
 }
 
+function textValue(value: Json | undefined): string {
+  if (typeof value === 'string') return value.trim();
+  return readText(value).trim();
+}
+
+function dateCandidates(obj: { [key: string]: Json }): string[] {
+  const values = [
+    textValue(obj.content),
+    textValue(obj.simpleText),
+    textValue(obj.text),
+    textValue(obj.accessibilityLabel),
+    textValue(obj.accessibilityText),
+    textValue(dig(obj, 'accessibility', 'accessibilityData', 'label')),
+  ];
+  return values.filter((value, index) => value.length > 0 && value.length <= 80 && values.indexOf(value) === index);
+}
+
+/**
+ * Channel grids currently send abbreviated copy ("4d ago", "1mo ago", "13y ago")
+ * in `text.content`, and the full phrase ("4 days ago") only in `accessibilityLabel`.
+ * Prefer the expanded phrase when both are present.
+ */
 function findPublishedText(node: Json | undefined, now: number): string {
   let best = '';
+  let bestScore = -1;
   walk(node, (obj) => {
-    const candidates = [obj.content, obj.simpleText, readText(obj)];
-    for (const candidate of candidates) {
-      if (typeof candidate !== 'string') continue;
-      const text = candidate.trim();
-      if (!text || text.length > 80) continue;
-      if (parseRelativeTime(text, now) == null && parseHistoryHeader(text, now) == null) continue;
-      if (!best || text.length < best.length) best = text;
+    for (const candidate of dateCandidates(obj)) {
+      const relative = parseRelativeLabel(candidate, now);
+      if (relative) {
+        const score = (relative.abbreviated ? 1 : 3) + (candidate.toLowerCase() === relative.display.toLowerCase() ? 1 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          best = relative.display;
+        }
+        continue;
+      }
+      if (bestScore < 0 && /^(today|yesterday)$/i.test(candidate) && parseHistoryHeader(candidate, now) != null) {
+        best = candidate;
+      }
     }
     return false;
   });
   return best;
+}
+
+function looksLikeChannelName(text: string, title: string): boolean {
+  const value = text.trim();
+  if (!value || value.length > 80 || value === title) return false;
+  if (parseRelativeLabel(value, 0)) return false;
+  if (/\bviews?\b|\bwatching\b|\bsubscribers?\b/i.test(value)) return false;
+  if (/^[\d.,]+[KMB]?$/i.test(value)) return false;
+  return true;
+}
+
+function labelCandidates(obj: { [key: string]: Json }): string[] {
+  return [
+    textValue(obj.accessibilityLabel),
+    textValue(obj.accessibilityText),
+    textValue(dig(obj, 'accessibilityContext', 'label')),
+    textValue(dig(obj, 'rendererContext', 'accessibilityContext', 'label')),
+    textValue(obj.text),
+    textValue(dig(obj, 'title', 'content')),
+    textValue(obj.title),
+  ].filter((value, index, all) => value && all.indexOf(value) === index);
+}
+
+/**
+ * History lockups often put the channel title on the avatar accessibility label
+ * (or a metadata part) next to the browse id, not in ownerText.
+ */
+function extractChannelRef(node: Json | undefined, title: string): { channelId?: string; channelName?: string; avatarUrl?: string } {
+  let channelId: string | undefined;
+  let channelName: string | undefined;
+  let avatarUrl: string | undefined;
+  walk(node, (obj) => {
+    const id = findBrowseId(obj);
+    if (!id) return false;
+    if (!channelId) channelId = id;
+    if (!channelName) {
+      for (const label of labelCandidates(obj)) {
+        if (looksLikeChannelName(label, title)) {
+          channelName = label;
+          break;
+        }
+      }
+    }
+    if (!avatarUrl) {
+      avatarUrl =
+        bestThumbnail(dig(obj, 'avatar', 'avatarViewModel', 'image')) ??
+        bestThumbnail(dig(obj, 'avatarViewModel', 'image')) ??
+        bestThumbnail(dig(obj, 'avatar', 'image')) ??
+        bestThumbnail(obj.avatar) ??
+        bestThumbnail(obj.image);
+    }
+    return false;
+  });
+  return { channelId, channelName, avatarUrl };
 }
 
 function findWatchId(node: Json | undefined): string | undefined {
@@ -88,18 +171,25 @@ function findWatchId(node: Json | undefined): string | undefined {
 function videoFromRenderer(renderer: { [key: string]: Json }, now: number): ParsedVideo | null {
   const videoId = typeof renderer.videoId === 'string' ? renderer.videoId : '';
   if (!isVideoId(videoId)) return null;
-  const publishedText = readText(renderer.publishedTimeText) || findPublishedText(renderer, now);
-  const channelId = findBrowseId(renderer.ownerText) ?? findBrowseId(renderer.shortBylineText) ?? findBrowseId(renderer.longBylineText);
+  const title = readText(renderer.title) || 'Untitled';
+  const publishedText = findPublishedText(renderer, now);
+  const bylineName = readText(renderer.ownerText) || readText(renderer.shortBylineText) || readText(renderer.longBylineText);
+  const bylineId =
+    findBrowseId(renderer.ownerText) ?? findBrowseId(renderer.shortBylineText) ?? findBrowseId(renderer.longBylineText);
+  const linked = !bylineName || !bylineId ? extractChannelRef(renderer, title) : {};
   return {
     videoId,
-    title: readText(renderer.title) || 'Untitled',
+    title,
     publishedText,
     publishedAt: parseRelativeTime(publishedText, now),
     thumbnailUrl: bestThumbnail(renderer.thumbnail) ?? `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
     percentWatched: findProgress(renderer),
-    channelId,
-    channelName: readText(renderer.ownerText) || readText(renderer.shortBylineText) || readText(renderer.longBylineText) || undefined,
-    channelAvatarUrl: bestThumbnail(renderer.channelThumbnailSupportedRenderers) ?? bestThumbnail(renderer.channelThumbnail),
+    channelId: bylineId ?? linked.channelId,
+    channelName: bylineName || linked.channelName,
+    channelAvatarUrl:
+      bestThumbnail(renderer.channelThumbnailSupportedRenderers) ??
+      bestThumbnail(renderer.channelThumbnail) ??
+      linked.avatarUrl,
   };
 }
 
@@ -108,9 +198,9 @@ function videoFromLockup(lockup: { [key: string]: Json }, now: number): ParsedVi
   const contentId = typeof lockup.contentId === 'string' ? lockup.contentId : '';
   const videoId = isVideoId(contentId) ? contentId : findWatchId(lockup) ?? '';
   if (!isVideoId(videoId)) return null;
-  const metadata = lockup.metadata;
-  const publishedText = findPublishedText(metadata ?? lockup, now);
   const title = readText(dig(lockup, 'metadata', 'lockupMetadataViewModel', 'title')) || readText(lockup.title) || 'Untitled';
+  const publishedText = findPublishedText(lockup, now);
+  const channel = extractChannelRef(lockup, title);
   const image = dig(lockup, 'contentImage', 'thumbnailViewModel', 'image');
   return {
     videoId,
@@ -119,9 +209,9 @@ function videoFromLockup(lockup: { [key: string]: Json }, now: number): ParsedVi
     publishedAt: parseRelativeTime(publishedText, now),
     thumbnailUrl: bestThumbnail(image) ?? `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
     percentWatched: findProgress(lockup),
-    channelId: metadata ? findBrowseId(metadata) : undefined,
-    channelName: undefined,
-    channelAvatarUrl: undefined,
+    channelId: channel.channelId,
+    channelName: channel.channelName,
+    channelAvatarUrl: channel.avatarUrl,
   };
 }
 

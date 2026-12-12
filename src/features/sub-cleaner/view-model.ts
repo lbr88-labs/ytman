@@ -86,6 +86,7 @@ export function buildCleanerView(input: {
     else if (uploadsScanned && windowVideos.length === 0) latestUploadLabel = 'No videos found';
     else if (newest?.publishedText) latestUploadLabel = newest.publishedText;
     else if (latest != null) latestUploadLabel = formatWhen(latest, input.now);
+    else if (uploadsScanned) latestUploadLabel = 'Date unavailable';
 
     built.push({
       channelId: channel.channelId,
