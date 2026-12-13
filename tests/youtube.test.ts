@@ -522,4 +522,323 @@ describe('YouTube session auth and parsing', () => {
     expect(history.entries[0]?.channelName).toBe('Computerphile');
     expect(history.entries[0]?.channelName).not.toMatch(/^UC/);
   });
+
+  it('parses MWEB channelListItemRenderer subscriptions, including protocol-relative thumbnails', () => {
+    const veritasium = 'UCHnyfMqiRRG1u-2MsSQLbXA';
+    const subs = parseSubscriptionPage({
+      contents: {
+        singleColumnBrowseResultsRenderer: {
+          tabs: [
+            {
+              tabRenderer: {
+                content: {
+                  sectionListRenderer: {
+                    contents: [
+                      {
+                        shelfRenderer: {
+                          content: {
+                            verticalListRenderer: {
+                              items: [
+                                {
+                                  channelListItemRenderer: {
+                                    title: { runs: [{ text: 'Veritasium' }] },
+                                    thumbnails: [
+                                      { url: '//yt3.googleusercontent.com/veritasium=s48-c-k', width: 48, height: 48 },
+                                      { url: '//yt3.googleusercontent.com/veritasium=s88-c-k', width: 88, height: 88 },
+                                      { url: '//yt3.googleusercontent.com/veritasium=s176-c-k', width: 176, height: 176 },
+                                    ],
+                                    navigationEndpoint: {
+                                      browseEndpoint: {
+                                        browseId: veritasium,
+                                        canonicalBaseUrl: '/@veritasium',
+                                      },
+                                    },
+                                    channelId: veritasium,
+                                    timestampMs: '1797139762287',
+                                    collapsedItemCount: 2,
+                                  },
+                                },
+                                {
+                                  compactChannelRenderer: {
+                                    title: { simpleText: 'Compact Only' },
+                                    thumbnail: { thumbnails: [{ url: '//yt3.ggpht.com/compact.jpg', width: 88 }] },
+                                    navigationEndpoint: { browseEndpoint: { browseId: 'UCabcdefghijklmnopqrstuv' } },
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        },
+                      },
+                      {
+                        continuationItemRenderer: {
+                          trigger: 'CONTINUATION_TRIGGER_ON_ITEM_SHOWN',
+                          continuationEndpoint: {
+                            continuationCommand: { token: 'MWEB_NEXT', request: 'CONTINUATION_REQUEST_TYPE_BROWSE' },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(subs.channels).toEqual([
+      {
+        channelId: veritasium,
+        name: 'Veritasium',
+        avatarUrl: 'https://yt3.googleusercontent.com/veritasium=s88-c-k',
+        unsubscribeParams: undefined,
+        subscribeParams: undefined,
+      },
+      {
+        channelId: 'UCabcdefghijklmnopqrstuv',
+        name: 'Compact Only',
+        avatarUrl: 'https://yt3.ggpht.com/compact.jpg',
+        unsubscribeParams: undefined,
+        subscribeParams: undefined,
+      },
+    ]);
+    expect(subs.continuation).toBe('MWEB_NEXT');
+
+    expect(
+      parseSubscriptionPage({
+        contents: [{ gridChannelRenderer: { channelId: 'UC9-y-6csu5WGm29I7JjWpNA', title: { simpleText: 'Grid' } } }],
+      }).channels[0],
+    ).toMatchObject({ channelId: 'UC9-y-6csu5WGm29I7JjWpNA', name: 'Grid' });
+
+    expect(parseSubscriptionPage({ continuations: [{ reloadContinuationData: { continuation: 'RELOAD' } }] }).continuation).toBe('RELOAD');
+    expect(parseSubscriptionPage({ continuations: [{ nextContinuationData: { continuation: 'LEGACY' } }] }).continuation).toBe('LEGACY');
+    expect(
+      parseSubscriptionPage({
+        continuationItemRenderer: {
+          continuationEndpoint: {
+            commandExecutorCommand: { commands: [{ continuationCommand: { token: 'EXEC' } }] },
+          },
+        },
+      }).continuation,
+    ).toBe('EXEC');
+    expect(
+      parseSubscriptionPage({
+        continuationItemRenderer: {
+          button: { buttonRenderer: { command: { continuationCommand: { token: 'BUTTON' } } } },
+        },
+      }).continuation,
+    ).toBe('BUTTON');
+  });
+
+  it('parses MWEB compact, video-with-context, and lockup uploads and history', () => {
+    const channelId = 'UCHnyfMqiRRG1u-2MsSQLbXA';
+    const uploads = parseUploadsPage(
+      {
+        contents: {
+          singleColumnBrowseResultsRenderer: {
+            tabs: [
+              {
+                tabRenderer: {
+                  content: {
+                    richGridRenderer: {
+                      contents: [
+                        {
+                          compactVideoRenderer: {
+                            videoId: 'mcompactv01',
+                            title: { runs: [{ text: 'Compact upload' }] },
+                            publishedTimeText: { simpleText: '3 days ago' },
+                            thumbnail: { thumbnails: [{ url: '//i.ytimg.com/vi/mcompactv01/hqdefault.jpg', width: 168, height: 94 }] },
+                            shortBylineText: {
+                              runs: [{ text: 'Veritasium', navigationEndpoint: { browseEndpoint: { browseId: channelId } } }],
+                            },
+                          },
+                        },
+                        {
+                          richItemRenderer: {
+                            content: {
+                              videoWithContextRenderer: {
+                                headline: { runs: [{ text: 'Context upload' }] },
+                                thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/mcontextv01/hqdefault.jpg', width: 168 }] },
+                                publishedTimeText: { runs: [{ text: '1 day ago' }] },
+                                shortBylineText: { runs: [{ text: 'Veritasium' }] },
+                                channelThumbnailSupportedRenderers: {
+                                  channelThumbnailWithLinkRenderer: {
+                                    thumbnail: { thumbnails: [{ url: '//yt3.googleusercontent.com/veritasium=s88-c-k', width: 88 }] },
+                                    navigationEndpoint: { browseEndpoint: { browseId: channelId } },
+                                  },
+                                },
+                                navigationEndpoint: { watchEndpoint: { videoId: 'mcontextv01' } },
+                              },
+                            },
+                          },
+                        },
+                        {
+                          richItemRenderer: {
+                            content: {
+                              lockupViewModel: {
+                                contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                                contentId: 'mlockupvid1',
+                                metadata: {
+                                  lockupMetadataViewModel: {
+                                    title: { content: 'Lockup upload' },
+                                    metadata: {
+                                      contentMetadataViewModel: {
+                                        metadataRows: [{ metadataParts: [{ text: { content: '2 hours ago' } }] }],
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                        {
+                          continuationItemRenderer: {
+                            continuationEndpoint: {
+                              commandExecutorCommand: {
+                                commands: [{ continuationCommand: { token: 'UPLOADS_NEXT', request: 'CONTINUATION_REQUEST_TYPE_BROWSE' } }],
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+      NOW,
+    );
+    expect(uploads.continuation).toBe('UPLOADS_NEXT');
+    expect(uploads.videos.map((video) => video.videoId)).toEqual(['mlockupvid1', 'mcontextv01', 'mcompactv01']);
+    expect(uploads.videos.find((video) => video.videoId === 'mcompactv01')).toMatchObject({
+      title: 'Compact upload',
+      publishedText: '3 days ago',
+      publishedAt: NOW - 3 * 86_400_000,
+      thumbnailUrl: 'https://i.ytimg.com/vi/mcompactv01/hqdefault.jpg',
+      channelId,
+      channelName: 'Veritasium',
+    });
+    expect(uploads.videos.find((video) => video.videoId === 'mcontextv01')).toMatchObject({
+      title: 'Context upload',
+      publishedText: '1 day ago',
+      channelId,
+      channelName: 'Veritasium',
+      channelAvatarUrl: 'https://yt3.googleusercontent.com/veritasium=s88-c-k',
+    });
+
+    const history = parseHistoryPage(
+      {
+        contents: {
+          singleColumnBrowseResultsRenderer: {
+            tabs: [
+              {
+                tabRenderer: {
+                  content: {
+                    sectionListRenderer: {
+                      contents: [
+                        {
+                          itemSectionRenderer: {
+                            header: { itemSectionHeaderRenderer: { title: { runs: [{ text: 'Today' }] } } },
+                            contents: [
+                              {
+                                videoWithContextRenderer: {
+                                  videoId: 'histctxvid1',
+                                  headline: { simpleText: 'Context history' },
+                                  publishedTimeText: { runs: [{ text: '5 hours ago' }] },
+                                  thumbnail: { thumbnails: [{ url: '//i.ytimg.com/vi/histctxvid1/hqdefault.jpg', width: 168 }] },
+                                  shortBylineText: {
+                                    runs: [{ text: 'Veritasium', navigationEndpoint: { browseEndpoint: { browseId: channelId } } }],
+                                  },
+                                  channelThumbnail: {
+                                    thumbnails: [{ url: '//yt3.googleusercontent.com/veritasium=s48-c-k', width: 48 }],
+                                  },
+                                },
+                              },
+                              {
+                                compactVideoRenderer: {
+                                  videoId: 'histcompct1',
+                                  title: { simpleText: 'Compact history' },
+                                  shortBylineText: {
+                                    runs: [{ text: 'Compact Channel', navigationEndpoint: { browseEndpoint: { browseId: 'UCabcdefghijklmnopqrstuv' } } }],
+                                  },
+                                },
+                              },
+                            ],
+                          },
+                        },
+                        { reloadContinuationData: { continuation: 'HISTORY_RELOAD' } },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+      NOW,
+    );
+    expect(history.continuation).toBe('HISTORY_RELOAD');
+    expect(history.historyPaused).toBe(false);
+    expect(history.entries).toMatchObject([
+      {
+        videoId: 'histctxvid1',
+        title: 'Context history',
+        channelId,
+        channelName: 'Veritasium',
+        thumbnailUrl: 'https://i.ytimg.com/vi/histctxvid1/hqdefault.jpg',
+        channelAvatarUrl: 'https://yt3.googleusercontent.com/veritasium=s48-c-k',
+        sectionLabel: 'Today',
+        watchedAt: NOW,
+      },
+      {
+        videoId: 'histcompct1',
+        title: 'Compact history',
+        channelId: 'UCabcdefghijklmnopqrstuv',
+        channelName: 'Compact Channel',
+        sectionLabel: 'Today',
+        watchedAt: NOW,
+      },
+    ]);
+  });
+
+  it('unsubscribes with channelIds when unsubscribe params are absent', async () => {
+    const bodies: Array<{ channelIds?: string[]; params?: string }> = [];
+    const session = createPageSession({
+      origin: 'https://m.youtube.com',
+      now: () => 1_700_000_000_000,
+      sleep: async () => {},
+      getCookie: () => 'SAPISID=s0',
+      getYtcfg: () => ({
+        get: (key: string) =>
+          ({
+            INNERTUBE_API_KEY: 'testkey',
+            INNERTUBE_CONTEXT: { client: { clientName: 'MWEB', clientVersion: '2.20261201.00.00', hl: 'en' } },
+            INNERTUBE_CONTEXT_CLIENT_NAME: 2,
+            INNERTUBE_CLIENT_VERSION: '2.20261201.00.00',
+            INNERTUBE_CLIENT_NAME: 'MWEB',
+            DATASYNC_ID: 'abc||',
+            SESSION_INDEX: 0,
+            LOGGED_IN: true,
+          })[key],
+      }),
+      fetchImpl: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({}), { status: 200 });
+      },
+    });
+    await session.unsubscribe('UCHnyfMqiRRG1u-2MsSQLbXA');
+    await session.unsubscribe('UCHnyfMqiRRG1u-2MsSQLbXA', undefined);
+    await session.unsubscribe('UCabcdefghijklmnopqrstuv', 'UNSUB');
+    expect(bodies[0]?.channelIds).toEqual(['UCHnyfMqiRRG1u-2MsSQLbXA']);
+    expect(bodies[0]).not.toHaveProperty('params');
+    expect(bodies[1]?.channelIds).toEqual(['UCHnyfMqiRRG1u-2MsSQLbXA']);
+    expect(bodies[1]).not.toHaveProperty('params');
+    expect(bodies[2]).toMatchObject({ channelIds: ['UCabcdefghijklmnopqrstuv'], params: 'UNSUB' });
+  });
 });

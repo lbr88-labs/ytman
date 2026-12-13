@@ -12,12 +12,38 @@ const HISTORY_PAUSED_RE = /watch history is (off|paused)|history is paused|watch
 
 interface ParsedVideo extends VideoItem {}
 
-function readContinuation(obj: { [key: string]: Json }): string | undefined {
-  const token = dig(obj, 'continuationItemRenderer', 'continuationEndpoint', 'continuationCommand', 'token');
-  if (typeof token === 'string' && token) return token;
-  const legacy = dig(obj, 'nextContinuationData', 'continuation');
-  if (typeof legacy === 'string' && legacy) return legacy;
+function commandToken(node: Json | undefined): string | undefined {
+  const direct = dig(node, 'continuationCommand', 'token');
+  if (typeof direct === 'string' && direct) return direct;
+  const commands = dig(node, 'commandExecutorCommand', 'commands');
+  if (!Array.isArray(commands)) return undefined;
+  for (const command of commands) {
+    const token = dig(command, 'continuationCommand', 'token');
+    if (typeof token === 'string' && token) return token;
+  }
   return undefined;
+}
+
+function continuationDataToken(node: Json | undefined): string | undefined {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return undefined;
+  for (const key of ['nextContinuationData', 'reloadContinuationData']) {
+    const token = dig(node, key, 'continuation');
+    if (typeof token === 'string' && token) return token;
+  }
+  return undefined;
+}
+
+function readContinuation(obj: { [key: string]: Json }): string | undefined {
+  const item = obj.continuationItemRenderer;
+  if (item && typeof item === 'object' && !Array.isArray(item)) {
+    const fromEndpoint = commandToken(item.continuationEndpoint);
+    if (fromEndpoint) return fromEndpoint;
+    const fromButton = commandToken(dig(item, 'button', 'buttonRenderer', 'command'));
+    if (fromButton) return fromButton;
+    const nested = continuationDataToken(item) ?? continuationDataToken(item.continuationEndpoint);
+    if (nested) return nested;
+  }
+  return continuationDataToken(obj);
 }
 
 function findBrowseId(node: Json | undefined): string | undefined {
@@ -176,9 +202,10 @@ function findWatchId(node: Json | undefined): string | undefined {
 }
 
 function videoFromRenderer(renderer: { [key: string]: Json }, now: number): ParsedVideo | null {
-  const videoId = typeof renderer.videoId === 'string' ? renderer.videoId : '';
+  const directId = typeof renderer.videoId === 'string' ? renderer.videoId : '';
+  const videoId = isVideoId(directId) ? directId : findWatchId(renderer) ?? '';
   if (!isVideoId(videoId)) return null;
-  const title = readText(renderer.title) || 'Untitled';
+  const title = readText(renderer.title) || readText(renderer.headline) || 'Untitled';
   const publishedText = findPublishedText(renderer, now);
   const bylineName = readText(renderer.ownerText) || readText(renderer.shortBylineText) || readText(renderer.longBylineText);
   const bylineId =
@@ -195,6 +222,7 @@ function videoFromRenderer(renderer: { [key: string]: Json }, now: number): Pars
     channelName: bylineName || linked.channelName,
     channelAvatarUrl:
       bestThumbnail(renderer.channelThumbnailSupportedRenderers) ??
+      bestThumbnail(dig(renderer, 'channelThumbnailSupportedRenderers', 'channelThumbnailWithLinkRenderer', 'thumbnail')) ??
       bestThumbnail(renderer.channelThumbnail) ??
       linked.avatarUrl,
   };
@@ -242,7 +270,12 @@ function metadataRowByline(lockup: { [key: string]: Json }, title: string): stri
 
 export function extractVideo(node: Json | undefined, now: number): VideoItem | null {
   if (!node || typeof node !== 'object' || Array.isArray(node)) return null;
-  const renderer = node.videoRenderer ?? node.gridVideoRenderer ?? node.compactVideoRenderer ?? node.playlistVideoRenderer;
+  const renderer =
+    node.videoRenderer ??
+    node.gridVideoRenderer ??
+    node.compactVideoRenderer ??
+    node.videoWithContextRenderer ??
+    node.playlistVideoRenderer;
   if (renderer && typeof renderer === 'object' && !Array.isArray(renderer)) return videoFromRenderer(renderer, now);
   if (node.lockupViewModel && typeof node.lockupViewModel === 'object' && !Array.isArray(node.lockupViewModel)) {
     return videoFromLockup(node.lockupViewModel, now);
@@ -256,12 +289,13 @@ export function extractVideo(node: Json | undefined, now: number): VideoItem | n
 }
 
 function channelFromRenderer(renderer: { [key: string]: Json }): ParsedChannel | null {
-  const channelId = typeof renderer.channelId === 'string' ? renderer.channelId : '';
-  if (!isChannelId(channelId)) return null;
+  const directId = typeof renderer.channelId === 'string' ? renderer.channelId : '';
+  const channelId = isChannelId(directId) ? directId : findBrowseId(renderer);
+  if (!channelId) return null;
   return {
     channelId,
     name: readText(renderer.title) || channelId,
-    avatarUrl: bestThumbnail(renderer.thumbnail, 88),
+    avatarUrl: bestThumbnail(renderer.thumbnail, 88) ?? bestThumbnail(renderer.thumbnails, 88),
     unsubscribeParams: findEndpointParams(renderer, 'unsubscribeEndpoint'),
     subscribeParams: findEndpointParams(renderer, 'subscribeEndpoint'),
   };
@@ -272,7 +306,8 @@ export function parseSubscriptionPage(root: Json): SubscriptionPage {
   const seen = new Set<string>();
   let continuation: string | undefined;
   walk(root, (obj) => {
-    const renderer = obj.channelRenderer ?? obj.gridChannelRenderer;
+    const renderer =
+      obj.channelRenderer ?? obj.gridChannelRenderer ?? obj.channelListItemRenderer ?? obj.compactChannelRenderer;
     if (renderer && typeof renderer === 'object' && !Array.isArray(renderer)) {
       const channel = channelFromRenderer(renderer);
       if (channel && !seen.has(channel.channelId)) {
