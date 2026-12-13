@@ -1,6 +1,6 @@
 import { BulkQueue } from '../../core/queue/bulk-queue';
 import type { YtmanTool } from '../../app/host';
-import { avatar, clear, el } from '../../ui/dom';
+import { avatar, clear, el, replaceChildrenPreservingScroll } from '../../ui/dom';
 import { renderScanPanel } from '../../ui/scan-panel';
 import { buildRecommendationRows, type RecommendationRow } from './view-model';
 
@@ -12,6 +12,7 @@ export const subRecommendationsTool: YtmanTool = {
     const selected = new Set<string>();
     let includeDismissed = false;
     let timer = 0;
+    let listKey = '';
 
     const rows = (): RecommendationRow[] => {
       const snap = host.scan.snapshot();
@@ -25,90 +26,113 @@ export const subRecommendationsTool: YtmanTool = {
       });
     };
 
-    const render = () => paint();
-    const schedule = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(render, 200);
-    };
+    const root = el('div', { class: 'ytman-tool' });
+    const scanHost = el('div');
+    const note = el('p', { class: 'ytman-note' });
+    const minVideos = el('input', { type: 'number', inputmode: 'numeric', min: '1', max: '20' });
+    const halfLife = el('input', { type: 'number', inputmode: 'numeric', min: '1', max: '365' });
+    const dismissedToggle = el('button', { type: 'button', class: 'ytman-chip' });
+    const summary = el('p');
+    const selectAll = el('button', { type: 'button', class: 'ytman-btn' });
+    const list = el('div', { class: 'ytman-list' });
+    const subscribe = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' });
 
-    function paint() {
+    minVideos.addEventListener('change', () => host.updateSettings({ minRecentVideos: Number(minVideos.value) }));
+    halfLife.addEventListener('change', () => host.updateSettings({ halfLifeDays: Number(halfLife.value) }));
+    dismissedToggle.addEventListener('click', () => {
+      includeDismissed = !includeDismissed;
+      refresh();
+    });
+    selectAll.addEventListener('click', () => {
+      const visibleIds = rows().filter((row) => !row.dismissed).map((row) => row.channelId);
+      const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+      if (allSelected) for (const id of visibleIds) selected.delete(id);
+      else for (const id of visibleIds) selected.add(id);
+      refresh();
+    });
+    subscribe.addEventListener('click', () => void subscribeSelected(rows()));
+
+    root.append(
+      scanHost,
+      note,
+      el('div', { class: 'ytman-controls' }, [
+        el('label', { class: 'ytman-field' }, ['Minimum recent videos', minVideos]),
+        el('label', { class: 'ytman-field' }, ['Half-life (days)', halfLife]),
+        dismissedToggle,
+      ]),
+      el('div', { class: 'ytman-list-head' }, [summary, selectAll]),
+      list,
+      el('div', { class: 'ytman-actions' }, [subscribe]),
+    );
+
+    function discoverListKey(data: RecommendationRow[]): string {
+      const settings = host.getSettings();
+      const lines = [
+        'discover',
+        includeDismissed ? '1' : '0',
+        String(settings.minRecentVideos),
+        String(settings.halfLifeDays),
+        String(settings.windowDays),
+        host.isBulkRunning() ? '1' : '0',
+        String(data.length),
+      ];
+      if (!data.length) {
+        lines.push(host.scan.snapshot().coverage.scannedCount ? 'scanned' : 'none');
+        return lines.join('\n');
+      }
+      for (const row of data) {
+        lines.push(
+          [
+            row.channelId,
+            row.channelName,
+            String(row.uniqueVideos),
+            String(row.lastWatchedAt),
+            row.dismissed ? '1' : '0',
+            selected.has(row.channelId) ? '1' : '0',
+            row.avatarUrl ?? '',
+          ].join('|'),
+        );
+      }
+      return lines.join('\n');
+    }
+
+    function refresh() {
       const settings = host.getSettings();
       const data = rows();
-      const root = el('div', { class: 'ytman-tool' });
-      const scanHost = el('div');
-      root.append(scanHost);
       renderScanPanel(host, scanHost);
-      root.append(
-        el('p', { class: 'ytman-note' }, [
-          `Recommendations use watches from the last ${settings.windowDays} days. A watch today counts fully; a watch one half-life (${settings.halfLifeDays} days) ago counts half as much. Watches outside the window are ignored, so a channel you binged years ago does not rise to the top.`,
-        ]),
-      );
-
-      const minVideos = el('input', {
-        type: 'number',
-        inputmode: 'numeric',
-        min: '1',
-        max: '20',
-        value: String(settings.minRecentVideos),
-      });
-      minVideos.addEventListener('change', () => host.updateSettings({ minRecentVideos: Number(minVideos.value) }));
-      const halfLife = el('input', {
-        type: 'number',
-        inputmode: 'numeric',
-        min: '1',
-        max: '365',
-        value: String(settings.halfLifeDays),
-      });
-      halfLife.addEventListener('change', () => host.updateSettings({ halfLifeDays: Number(halfLife.value) }));
-      const dismissedToggle = el('button', { type: 'button', class: includeDismissed ? 'ytman-chip is-on' : 'ytman-chip', 'aria-pressed': includeDismissed ? 'true' : 'false' }, [
-        includeDismissed ? 'Showing dismissed' : 'Show dismissed',
-      ]);
-      dismissedToggle.addEventListener('click', () => {
-        includeDismissed = !includeDismissed;
-        render();
-      });
-      root.append(
-        el('div', { class: 'ytman-controls' }, [
-          el('label', { class: 'ytman-field' }, ['Minimum recent videos', minVideos]),
-          el('label', { class: 'ytman-field' }, ['Half-life (days)', halfLife]),
-          dismissedToggle,
-        ]),
-      );
+      note.textContent = `Recommendations use watches from the last ${settings.windowDays} days. A watch today counts fully; a watch one half-life (${settings.halfLifeDays} days) ago counts half as much. Watches outside the window are ignored, so a channel you binged years ago does not rise to the top.`;
+      if (document.activeElement !== minVideos) minVideos.value = String(settings.minRecentVideos);
+      if (document.activeElement !== halfLife) halfLife.value = String(settings.halfLifeDays);
+      dismissedToggle.textContent = includeDismissed ? 'Showing dismissed' : 'Show dismissed';
+      dismissedToggle.className = includeDismissed ? 'ytman-chip is-on' : 'ytman-chip';
+      dismissedToggle.setAttribute('aria-pressed', includeDismissed ? 'true' : 'false');
 
       const visibleIds = data.filter((row) => !row.dismissed).map((row) => row.channelId);
       const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
-      const selectAll = el('button', { type: 'button', class: 'ytman-btn' }, [allSelected ? 'Clear selection' : 'Select all']);
+      summary.textContent = `${data.length} channels · ${selected.size} selected`;
+      selectAll.textContent = allSelected ? 'Clear selection' : 'Select all';
       selectAll.disabled = visibleIds.length === 0;
-      selectAll.addEventListener('click', () => {
-        if (allSelected) for (const id of visibleIds) selected.delete(id);
-        else for (const id of visibleIds) selected.add(id);
-        render();
-      });
-      root.append(el('div', { class: 'ytman-list-head' }, [el('p', {}, [`${data.length} channels · ${selected.size} selected`]), selectAll]));
-
-      const list = el('div', { class: 'ytman-list' });
-      if (!data.length) {
-        const snap = host.scan.snapshot();
-        list.append(
-          el('div', { class: 'ytman-empty' }, [
-            el('h3', {}, ['No recommendations yet']),
-            el('p', {}, [
-              snap.coverage.scannedCount
-                ? 'Nothing in this window cleared the minimum. Try a longer window or a lower minimum.'
-                : 'Scan watch history first. Channels you already subscribe to are left out.',
-            ]),
-          ]),
-        );
-      }
-      for (const row of data) list.append(renderRow(row));
-      root.append(list);
-
-      const subscribe = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' }, [`Subscribe selected (${selected.size})`]);
+      subscribe.textContent = `Subscribe selected (${selected.size})`;
       subscribe.disabled = selected.size === 0 || host.isBulkRunning() || host.scan.snapshot().status === 'running';
-      subscribe.addEventListener('click', () => void subscribeSelected(data));
-      root.append(el('div', { class: 'ytman-actions' }, [subscribe]));
-      clear(container);
-      container.append(root);
+
+      const key = discoverListKey(data);
+      if (key !== listKey) {
+        listKey = key;
+        const nodes = data.length ? data.map(renderRow) : [emptyState()];
+        replaceChildrenPreservingScroll(list, nodes);
+      }
+    }
+
+    function emptyState(): HTMLElement {
+      const snap = host.scan.snapshot();
+      return el('div', { class: 'ytman-empty' }, [
+        el('h3', {}, ['No recommendations yet']),
+        el('p', {}, [
+          snap.coverage.scannedCount
+            ? 'Nothing in this window cleared the minimum. Try a longer window or a lower minimum.'
+            : 'Scan watch history first. Channels you already subscribe to are left out.',
+        ]),
+      ]);
     }
 
     function renderRow(row: RecommendationRow): HTMLElement {
@@ -118,12 +142,12 @@ export const subRecommendationsTool: YtmanTool = {
       checkbox.addEventListener('change', () => {
         if (checkbox.checked) selected.add(row.channelId);
         else selected.delete(row.channelId);
-        render();
+        refresh();
       });
       const link = el('a', { class: 'ytman-name', href: row.url, target: '_blank', rel: 'noopener noreferrer' }, [row.channelName]);
-      const subscribe = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' }, ['Subscribe']);
-      subscribe.disabled = host.isBulkRunning();
-      subscribe.addEventListener('click', () => void subscribeOne(row, subscribe));
+      const subscribeOneButton = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' }, ['Subscribe']);
+      subscribeOneButton.disabled = host.isBulkRunning();
+      subscribeOneButton.addEventListener('click', () => void subscribeOne(row, subscribeOneButton));
       const dismiss = el('button', { type: 'button', class: 'ytman-btn' }, [row.dismissed ? 'Restore' : 'Dismiss']);
       dismiss.addEventListener('click', () => {
         selected.delete(row.channelId);
@@ -145,7 +169,7 @@ export const subRecommendationsTool: YtmanTool = {
             el('div', { class: 'ytman-breakdown' }, [`${row.uniqueVideos} recent videos · last watched ${row.lastWatchedLabel}`]),
             el('div', { class: 'ytman-meta' }, [`Recency score ${row.scoreLabel}`]),
           ]),
-          el('div', { class: 'ytman-row-buttons' }, [subscribe, dismiss]),
+          el('div', { class: 'ytman-row-buttons' }, [subscribeOneButton, dismiss]),
         ]),
       ]);
     }
@@ -162,10 +186,10 @@ export const subRecommendationsTool: YtmanTool = {
         await host.scan.noteSubscribed(row.channelId, row.channelName, row.avatarUrl);
         selected.delete(row.channelId);
         host.notify(`Subscribed to ${row.channelName}`);
-        render();
+        refresh();
       } catch (error) {
         host.notify(error instanceof Error ? error.message : 'Could not subscribe');
-        render();
+        refresh();
       }
     }
 
@@ -184,7 +208,7 @@ export const subRecommendationsTool: YtmanTool = {
       });
       if (!confirmed) return;
       host.setBulkRunning(true);
-      render();
+      refresh();
       const dialog = host.progress('Subscribing');
       const queue = new BulkQueue(chosen, {
         delayMs: host.getSettings().bulkDelayMs,
@@ -206,15 +230,21 @@ export const subRecommendationsTool: YtmanTool = {
       } finally {
         dialog.finish();
         host.setBulkRunning(false);
-        render();
+        refresh();
       }
     }
 
-    const onRender = () => render();
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, 200);
+    };
+    const onRender = () => refresh();
     container.addEventListener('ytman-render', onRender);
     const unsubScan = host.scan.subscribe(schedule);
-    const unsubMarks = host.marks.subscribe(render);
-    render();
+    const unsubMarks = host.marks.subscribe(refresh);
+    clear(container);
+    container.append(root);
+    refresh();
     return () => {
       window.clearTimeout(timer);
       container.removeEventListener('ytman-render', onRender);

@@ -77,7 +77,7 @@ describe('simple and advanced modes', () => {
     document.body.replaceChildren(root);
     await startYtman({ session, storage, mode: 'page', root, showLauncher: false });
 
-    expect(root.textContent).toContain('YouTube Manager 0.2.0');
+    expect(root.textContent).toContain('YouTube Manager 0.2.1');
     expect(root.textContent).toContain('Last 90 days (since ');
     expect(root.querySelector('[data-ytman-count="unsubscribe"]')?.textContent).toBe('1 to unsubscribe · 2 kept');
     expect(root.querySelector('[data-ytman-count="discover"]')?.textContent).toBe('1 channel to subscribe to');
