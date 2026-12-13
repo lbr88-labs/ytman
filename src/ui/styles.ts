@@ -27,6 +27,7 @@ export const YTMAN_CSS = `
   display: flex;
   max-width: 100vw;
   overflow: hidden;
+  overflow-x: hidden;
 }
 .ytman-page {
   min-height: 100vh;
@@ -50,7 +51,7 @@ export const YTMAN_CSS = `
   --skip: #ff8b7b;
   --unknown: #8aa099;
   width: 100%;
-  max-width: 960px;
+  max-width: min(960px, 100%);
   margin: 0 auto;
   height: 100vh;
   height: 100dvh;
@@ -60,13 +61,18 @@ export const YTMAN_CSS = `
   font: 16px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   overflow: hidden;
+  overflow-x: hidden;
 }
 .ytman-app h2, .ytman-app h3, .ytman-app p { margin: 0; }
 .ytman-header, .ytman-nav { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
-.ytman-header { justify-content: space-between; border-bottom: 1px solid var(--line); }
-.ytman-brand { font-weight: 800; letter-spacing: -0.03em; }
-.ytman-brand span { font-weight: 500; color: var(--muted); margin-left: 6px; }
-.ytman-nav { gap: 8px; overflow: auto; border-bottom: 1px solid var(--line); }
+.ytman-header { justify-content: space-between; flex-wrap: wrap; border-bottom: 1px solid var(--line); max-width: 100%; }
+.ytman-brand { display: flex; flex-direction: column; min-width: 0; flex: 1 1 140px; font-weight: 800; letter-spacing: -0.03em; }
+.ytman-brand span { font-weight: 500; color: var(--muted); margin-left: 0; font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
+.ytman-header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
+.ytman-mode { display: flex; flex-wrap: wrap; gap: 4px; }
+.ytman-mode .ytman-tab { white-space: nowrap; padding: 0 10px; }
+.ytman-nav { gap: 8px; overflow: auto; border-bottom: 1px solid var(--line); max-width: 100%; }
+.ytman-nav[hidden], .ytman-actions[hidden] { display: none; }
 .ytman-tab, .ytman-btn, .ytman-chip, .ytman-keep, .ytman-expand {
   min-height: 44px;
   border-radius: 999px;
@@ -107,7 +113,19 @@ export const YTMAN_CSS = `
   padding: 0 10px;
   font: inherit;
 }
-.ytman-field input[type="range"] { padding: 0; background: transparent; border: 0; }
+.ytman-field input[type="range"] { padding: 0; background: transparent; border: 0; width: 100%; max-width: 100%; min-width: 0; }
+.ytman-scan-compact { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
+.ytman-scan-compact .ytman-scan-status { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.ytman-scan-compact .ytman-btn { flex: 0 0 auto; }
+.ytman-sliders { display: flex; flex-direction: column; gap: 10px; padding: 4px 12px 8px; max-width: 100%; min-width: 0; }
+.ytman-sliders label { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; color: var(--muted); font-size: 13px; }
+.ytman-sliders strong { color: var(--text); font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.ytman-sliders input[type="range"] { width: 100%; max-width: 100%; min-width: 0; min-height: 44px; margin: 0; accent-color: var(--accent); }
+.ytman-live { color: var(--text); font-size: 16px; font-weight: 800; margin: 2px 0 0; overflow-wrap: anywhere; }
+.ytman-sections { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 8px; max-width: 100%; }
+.ytman-sections .ytman-tab { flex: 1 1 140px; max-width: 100%; white-space: normal; text-align: center; line-height: 1.2; min-height: 44px; padding: 8px 10px; }
+.ytman-row-discover { grid-template-columns: 40px minmax(0, 1fr); }
+.ytman-simple, .ytman-tool, #ytman-tool { min-width: 0; max-width: 100%; }
 .ytman-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .ytman-list-head, .ytman-row-actions, .ytman-actions, .ytman-modal-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ytman-list-head p { flex: 1; }

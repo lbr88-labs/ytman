@@ -99,9 +99,6 @@ export const subCleanerTool: YtmanTool = {
         filtersOpen = filters.open;
       });
       filters.append(el('summary', {}, ['Filters and thresholds']));
-      const lookback = rangeField('Lookback', settings.lookback, 10, 50, `${settings.lookback} recent videos`, (value) =>
-        host.updateSettings({ lookback: value }),
-      );
       const minSkipped = rangeField('Minimum skipped', settings.minSkipped, 0, 50, `${settings.minSkipped}`, (value) =>
         host.updateSettings({ minSkipped: value }),
       );
@@ -148,7 +145,6 @@ export const subCleanerTool: YtmanTool = {
       }
       filters.append(
         el('div', { class: 'ytman-controls' }, [
-          lookback,
           minSkipped,
           minRate,
           inactive,
@@ -354,7 +350,7 @@ function rangeField(label: string, value: number, min: number, max: number, disp
   const output = el('span', { class: 'ytman-range-value' }, [display]);
   input.addEventListener('change', () => onChange(Number(input.value)));
   input.addEventListener('input', () => {
-    output.textContent = label === 'Lookback' ? `${input.value} recent videos` : input.value;
+    output.textContent = input.value;
   });
   return el('label', { class: 'ytman-field' }, [label, input, output]);
 }

@@ -11,7 +11,7 @@ export function buildRecommendationRows(input: {
   entries: readonly HistoryEntry[];
   subscribedIds: ReadonlySet<string>;
   dismissedIds: ReadonlySet<string>;
-  settings: Pick<YtmanSettings, 'recencyWindowDays' | 'minRecentVideos' | 'halfLifeDays'>;
+  settings: Pick<YtmanSettings, 'windowDays' | 'minRecentVideos' | 'halfLifeDays'>;
   now: number;
   includeDismissed?: boolean;
 }): RecommendationRow[] {
@@ -20,7 +20,7 @@ export function buildRecommendationRows(input: {
     subscribedIds: input.subscribedIds,
     dismissedIds: input.dismissedIds,
     now: input.now,
-    windowDays: input.settings.recencyWindowDays,
+    windowDays: input.settings.windowDays,
     minUniqueVideos: input.settings.minRecentVideos,
     halfLifeDays: input.settings.halfLifeDays,
     includeDismissed: input.includeDismissed,
@@ -29,4 +29,8 @@ export function buildRecommendationRows(input: {
     url: channelUrl(row.channelId),
     scoreLabel: row.score.toFixed(1),
   }));
+}
+
+export function discoverSummary(count: number): string {
+  return count === 1 ? '1 channel to subscribe to' : `${count} channels to subscribe to`;
 }

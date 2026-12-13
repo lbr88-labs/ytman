@@ -37,6 +37,8 @@ export interface VideoCacheEntry {
   videos: VideoItem[];
   fetchedAt: number;
   complete: boolean;
+  /** Present when the channel has more uploads than the last page we stored. */
+  continuation?: string;
   error?: string;
 }
 
@@ -96,6 +98,7 @@ export interface ScanCheckpoint {
 export type SortKey = 'skipCount' | 'skipRate' | 'watched' | 'latestUpload' | 'name';
 export type SortDir = 'asc' | 'desc';
 export type QuickFilter = 'all' | 'suggested' | 'zero_watched' | 'inactive' | 'whitelisted';
+export type UiMode = 'simple' | 'advanced';
 
 export interface YtmanSettings {
   lookback: number;
@@ -105,13 +108,18 @@ export interface YtmanSettings {
   sortDir: SortDir;
   quickFilter: QuickFilter;
   query: string;
-  recencyWindowDays: number;
+  /** Single cutoff for history, uploads, skip scoring, and discover. */
+  windowDays: number;
   minRecentVideos: number;
   halfLifeDays: number;
+  /** Safety cap on watch-history items. The scan stops earlier once it reaches `windowDays`. */
   historyScanLimit: number;
+  /** Per-channel cap so a daily uploader cannot stall the upload scan. */
+  uploadSafetyCap: number;
   inactiveDays: number;
   requestDelayMs: number;
   bulkDelayMs: number;
+  uiMode: UiMode;
 }
 
 export interface SessionInfo {
