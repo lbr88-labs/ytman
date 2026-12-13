@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ytman
 // @namespace    ytman
-// @version      0.1.1
+// @version      0.1.2
 // @description  YouTube Manager — subscription cleaner and subscribe recommendations in your signed-in YouTube session.
 // @author       lbr88-labs
 // @license      MIT
