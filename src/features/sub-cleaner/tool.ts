@@ -2,7 +2,7 @@ import { BulkQueue } from '../../core/queue/bulk-queue';
 import { toCsv, toJson } from '../../core/export/table';
 import type { QuickFilter, SortKey } from '../../core/types';
 import type { YtmanTool } from '../../app/host';
-import { avatar, clear, el } from '../../ui/dom';
+import { avatar, clear, el, replaceChildrenPreservingScroll } from '../../ui/dom';
 import { datedName } from '../../ui/download';
 import { renderScanPanel } from '../../ui/scan-panel';
 import { buildCleanerView, exportRowFromChannel, type CleanerChannelRow, type CleanerView } from './view-model';
@@ -37,8 +37,8 @@ export const subCleanerTool: YtmanTool = {
   mount(container, host) {
     const expanded = new Set<string>();
     const selected = new Set<string>();
-    let filtersOpen = true;
     let timer = 0;
+    let listKey = '';
 
     const view = (): CleanerView => {
       const snap = host.scan.snapshot();
@@ -54,152 +54,147 @@ export const subCleanerTool: YtmanTool = {
       });
     };
 
-    const render = () => {
-      const focus = document.activeElement?.getAttribute('data-ytman-focus') ?? '';
-      const selection =
-        document.activeElement instanceof HTMLInputElement
-          ? [document.activeElement.selectionStart, document.activeElement.selectionEnd]
-          : null;
-      const previousList = container.querySelector('.ytman-list');
-      const scroll = previousList?.scrollTop ?? 0;
-      paint();
-      if (/^[a-z0-9-]+$/.test(focus)) {
-        const next = container.querySelector(`[data-ytman-focus="${focus}"]`);
-        if (next instanceof HTMLElement) {
-          next.focus();
-          if (next instanceof HTMLInputElement && selection) next.setSelectionRange(selection[0] ?? 0, selection[1] ?? 0);
+    const root = el('div', { class: 'ytman-tool' });
+    const scanHost = el('div');
+    const minSkipped = rangeControl('Minimum skipped', 0, 50, (value) => host.updateSettings({ minSkipped: value }));
+    const minRate = rangeControl('Minimum skip rate', 0, 100, (value) => host.updateSettings({ minSkipPercent: value }));
+    const inactive = rangeControl('Inactive after', 30, 365, (value) => host.updateSettings({ inactiveDays: value }));
+    const sort = el('select', { 'data-ytman-focus': 'sort' });
+    for (const option of SORTS) sort.append(el('option', { value: option.id }, [option.label]));
+    sort.addEventListener('change', () => {
+      const key = sort.value as SortKey;
+      host.updateSettings({ sortKey: key, sortDir: key === 'name' ? 'asc' : 'desc' });
+    });
+    const direction = el('button', { type: 'button', class: 'ytman-btn' });
+    direction.addEventListener('click', () => host.updateSettings({ sortDir: host.getSettings().sortDir === 'asc' ? 'desc' : 'asc' }));
+    const search = el('input', {
+      type: 'search',
+      placeholder: 'Search channels',
+      'data-ytman-focus': 'search',
+      autocapitalize: 'off',
+      autocomplete: 'off',
+    });
+    search.addEventListener('input', () => host.updateSettings({ query: search.value }));
+    const chips = new Map<QuickFilter, HTMLButtonElement>();
+    const chipRow = el('div', { class: 'ytman-chips', role: 'group', 'aria-label': 'Quick filters' });
+    for (const filter of FILTERS) {
+      const button = el('button', { type: 'button', class: 'ytman-chip' }, [filter.label]);
+      button.addEventListener('click', () => host.updateSettings({ quickFilter: filter.id }));
+      chips.set(filter.id, button);
+      chipRow.append(button);
+    }
+    const filters = el('details', { class: 'ytman-details' });
+    filters.open = true;
+    filters.append(
+      el('summary', {}, ['Filters and thresholds']),
+      el('div', { class: 'ytman-controls' }, [
+        minSkipped.root,
+        minRate.root,
+        inactive.root,
+        el('label', { class: 'ytman-field' }, ['Sort', sort]),
+        el('label', { class: 'ytman-field' }, ['Direction', direction]),
+        el('label', { class: 'ytman-field ytman-field-wide' }, ['Search', search]),
+        chipRow,
+      ]),
+    );
+    const summary = el('p');
+    const selectAll = el('button', { type: 'button', class: 'ytman-btn' });
+    selectAll.addEventListener('click', () => {
+      const data = view();
+      const allSelected = data.selectableIds.length > 0 && data.selectableIds.every((id) => selected.has(id));
+      if (allSelected) for (const id of data.selectableIds) selected.delete(id);
+      else for (const id of data.selectableIds) selected.add(id);
+      refresh();
+    });
+    const list = el('div', { class: 'ytman-list' });
+    const exportCsv = el('button', { type: 'button', class: 'ytman-btn' });
+    const exportJson = el('button', { type: 'button', class: 'ytman-btn' });
+    const unsubscribe = el('button', { type: 'button', class: 'ytman-btn ytman-btn-danger' });
+    exportCsv.addEventListener('click', () => exportRows('csv'));
+    exportJson.addEventListener('click', () => exportRows('json'));
+    unsubscribe.addEventListener('click', () => void unsubscribeSelected());
+    root.append(
+      scanHost,
+      el('p', { class: 'ytman-note' }, [
+        'A recent upload counts as skipped only when the scanned watch history shows you did not watch it. Mark “Would have watched” when a video never reached your feed — those do not count as skips. Kept channels stay out of bulk unsubscribe.',
+      ]),
+      filters,
+      el('div', { class: 'ytman-list-head' }, [summary, selectAll]),
+      list,
+      el('div', { class: 'ytman-actions' }, [exportCsv, exportJson, unsubscribe]),
+    );
+
+    function listSignature(data: CleanerView): string {
+      const lines = [data.totalChannels ? 'channels' : 'none', String(data.rows.length)];
+      for (const row of data.rows) {
+        lines.push(
+          [
+            row.channelId,
+            row.name,
+            row.skipPercentLabel,
+            row.breakdown,
+            row.latestUploadLabel,
+            row.whitelisted ? '1' : '0',
+            row.suggested ? '1' : '0',
+            row.selectable ? '1' : '0',
+            selected.has(row.channelId) ? '1' : '0',
+            expanded.has(row.channelId) ? '1' : '0',
+            row.avatarUrl ?? '',
+            row.error ?? '',
+          ].join('|'),
+        );
+        if (!expanded.has(row.channelId)) continue;
+        for (const video of row.videos) {
+          lines.push([video.videoId, video.title, video.status, video.wouldWatch ? '1' : '0', video.publishedLabel, video.thumbnailUrl ?? ''].join('|'));
         }
       }
-      const list = container.querySelector('.ytman-list');
-      if (list) list.scrollTop = scroll;
-    };
+      return lines.join('\n');
+    }
 
-    const schedule = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(render, 200);
-    };
-
-    function paint() {
+    function refresh() {
       const settings = host.getSettings();
       const data = view();
-      const root = el('div', { class: 'ytman-tool' });
-      const scanHost = el('div');
-      root.append(scanHost);
       renderScanPanel(host, scanHost);
-
-      root.append(
-        el('p', { class: 'ytman-note' }, [
-          'A recent upload counts as skipped only when the scanned watch history shows you did not watch it. Mark “Would have watched” when a video never reached your feed — those do not count as skips. Kept channels stay out of bulk unsubscribe.',
-        ]),
-      );
-
-      const filters = el('details', { class: 'ytman-details' });
-      filters.open = filtersOpen;
-      filters.addEventListener('toggle', () => {
-        filtersOpen = filters.open;
-      });
-      filters.append(el('summary', {}, ['Filters and thresholds']));
-      const minSkipped = rangeField('Minimum skipped', settings.minSkipped, 0, 50, `${settings.minSkipped}`, (value) =>
-        host.updateSettings({ minSkipped: value }),
-      );
-      const minRate = rangeField('Minimum skip rate', settings.minSkipPercent, 0, 100, `${settings.minSkipPercent}%`, (value) =>
-        host.updateSettings({ minSkipPercent: value }),
-      );
-      const inactive = rangeField('Inactive after', settings.inactiveDays, 30, 365, `${settings.inactiveDays} days`, (value) =>
-        host.updateSettings({ inactiveDays: value }),
-      );
-      const sort = el('select', { 'data-ytman-focus': 'sort' });
-      for (const option of SORTS) {
-        const node = el('option', { value: option.id }, [option.label]);
-        if (option.id === settings.sortKey) node.selected = true;
-        sort.append(node);
-      }
-      sort.addEventListener('change', () => {
-        const key = sort.value as SortKey;
-        host.updateSettings({ sortKey: key, sortDir: key === 'name' ? 'asc' : 'desc' });
-      });
-      const direction = el('button', { type: 'button', class: 'ytman-btn' }, [settings.sortDir === 'asc' ? 'Low to high' : 'High to low']);
-      direction.addEventListener('click', () => host.updateSettings({ sortDir: settings.sortDir === 'asc' ? 'desc' : 'asc' }));
-      const search = el('input', {
-        type: 'search',
-        placeholder: 'Search channels',
-        value: settings.query,
-        'data-ytman-focus': 'search',
-        autocapitalize: 'off',
-        autocomplete: 'off',
-      });
-      search.addEventListener('input', () => host.updateSettings({ query: search.value }));
-      const chips = el('div', { class: 'ytman-chips', role: 'group', 'aria-label': 'Quick filters' });
+      syncRange(minSkipped, settings.minSkipped, String(settings.minSkipped));
+      syncRange(minRate, settings.minSkipPercent, `${settings.minSkipPercent}%`);
+      syncRange(inactive, settings.inactiveDays, `${settings.inactiveDays} days`);
+      if (document.activeElement !== sort) sort.value = settings.sortKey;
+      direction.textContent = settings.sortDir === 'asc' ? 'Low to high' : 'High to low';
+      if (document.activeElement !== search) search.value = settings.query;
       for (const filter of FILTERS) {
-        const button = el(
-          'button',
-          {
-            type: 'button',
-            class: settings.quickFilter === filter.id ? 'ytman-chip is-on' : 'ytman-chip',
-            'aria-pressed': settings.quickFilter === filter.id ? 'true' : 'false',
-          },
-          [filter.label],
-        );
-        button.addEventListener('click', () => host.updateSettings({ quickFilter: filter.id }));
-        chips.append(button);
+        const button = chips.get(filter.id);
+        if (!button) continue;
+        const on = settings.quickFilter === filter.id;
+        button.className = on ? 'ytman-chip is-on' : 'ytman-chip';
+        button.setAttribute('aria-pressed', on ? 'true' : 'false');
       }
-      filters.append(
-        el('div', { class: 'ytman-controls' }, [
-          minSkipped,
-          minRate,
-          inactive,
-          el('label', { class: 'ytman-field' }, ['Sort', sort]),
-          el('label', { class: 'ytman-field' }, ['Direction', direction]),
-          el('label', { class: 'ytman-field ytman-field-wide' }, ['Search', search]),
-          chips,
-        ]),
-      );
-      root.append(filters);
-
       const allSelected = data.selectableIds.length > 0 && data.selectableIds.every((id) => selected.has(id));
-      const selectAll = el('button', { type: 'button', class: 'ytman-btn' }, [allSelected ? 'Clear selection' : 'Select all matching']);
+      summary.textContent = `${selected.size} selected · ${data.rows.length} shown · ${data.totalChannels} subscriptions`;
+      selectAll.textContent = allSelected ? 'Clear selection' : 'Select all matching';
       selectAll.disabled = data.selectableIds.length === 0;
-      selectAll.addEventListener('click', () => {
-        if (allSelected) for (const id of data.selectableIds) selected.delete(id);
-        else for (const id of data.selectableIds) selected.add(id);
-        render();
-      });
-      root.append(
-        el('div', { class: 'ytman-list-head' }, [
-          el('p', {}, [`${selected.size} selected · ${data.rows.length} shown · ${data.totalChannels} subscriptions`]),
-          selectAll,
-        ]),
-      );
-
-      const list = el('div', { class: 'ytman-list' });
-      if (!data.rows.length) {
-        list.append(
-          el('div', { class: 'ytman-empty' }, [
-            el('h3', {}, [data.totalChannels ? 'Nothing matches these filters' : 'No subscriptions scanned yet']),
-            el('p', {}, [
-              data.totalChannels
-                ? 'Try All, or lower the skip threshold. Kept channels are hidden from Suggested.'
-                : 'Scan loads your subscriptions, then watch history, then each channel’s recent uploads. You can pause and come back.',
-            ]),
-          ]),
-        );
-      }
-      for (const row of data.rows) list.append(renderRow(row));
-      root.append(list);
-
-      const exportCsv = el('button', { type: 'button', class: 'ytman-btn' }, [selected.size ? 'Export selected CSV' : 'Export shown CSV']);
-      const exportJson = el('button', { type: 'button', class: 'ytman-btn' }, [selected.size ? 'Export selected JSON' : 'Export shown JSON']);
+      exportCsv.textContent = selected.size ? 'Export selected CSV' : 'Export shown CSV';
+      exportJson.textContent = selected.size ? 'Export selected JSON' : 'Export shown JSON';
       const eligibleCount = data.rows.filter((row) => selected.has(row.channelId) && row.selectable).length;
-      const unsubscribe = el('button', { type: 'button', class: 'ytman-btn ytman-btn-danger' }, [
-        `Unsubscribe selected (${eligibleCount})`,
-      ]);
+      unsubscribe.textContent = `Unsubscribe selected (${eligibleCount})`;
       unsubscribe.disabled = eligibleCount === 0 || host.isBulkRunning() || host.scan.snapshot().status === 'running';
-      exportCsv.addEventListener('click', () => exportRows('csv'));
-      exportJson.addEventListener('click', () => exportRows('json'));
-      unsubscribe.addEventListener('click', () => void unsubscribeSelected());
-      root.append(el('div', { class: 'ytman-actions' }, [exportCsv, exportJson, unsubscribe]));
-      clear(container);
-      container.append(root);
+
+      const key = listSignature(data);
+      if (key !== listKey) {
+        listKey = key;
+        const nodes = data.rows.length ? data.rows.map(renderRow) : [emptyState(data)];
+        replaceChildrenPreservingScroll(list, nodes);
+      }
+    }
+
+    function emptyState(data: CleanerView): HTMLElement {
+      return el('div', { class: 'ytman-empty' }, [
+        el('h3', {}, [data.totalChannels ? 'Nothing matches these filters' : 'No subscriptions scanned yet']),
+        el('p', {}, [
+          data.totalChannels
+            ? 'Try All, or lower the skip threshold. Kept channels are hidden from Suggested.'
+            : 'Scan loads your subscriptions, then watch history, then each channel’s recent uploads. You can pause and come back.',
+        ]),
+      ]);
     }
 
     function renderRow(row: CleanerChannelRow): HTMLElement {
@@ -211,7 +206,7 @@ export const subCleanerTool: YtmanTool = {
         if (!row.selectable) return;
         if (checkbox.checked) selected.add(row.channelId);
         else selected.delete(row.channelId);
-        render();
+        refresh();
       });
       const link = el('a', { class: 'ytman-name', href: row.url, target: '_blank', rel: 'noopener noreferrer' }, [row.name]);
       link.addEventListener('click', (event) => event.stopPropagation());
@@ -222,7 +217,7 @@ export const subCleanerTool: YtmanTool = {
       toggle.addEventListener('click', () => {
         if (open) expanded.delete(row.channelId);
         else expanded.add(row.channelId);
-        render();
+        refresh();
       });
       const keep = el('button', { type: 'button', class: 'ytman-keep', 'aria-pressed': row.whitelisted ? 'true' : 'false' }, [
         row.whitelisted ? 'Kept' : 'Keep',
@@ -276,8 +271,8 @@ export const subCleanerTool: YtmanTool = {
 
     function exportRows(kind: 'csv' | 'json') {
       const data = view();
-      const rows = (selected.size ? data.rows.filter((row) => selected.has(row.channelId)) : data.rows).map((row) => exportRowFromChannel(row));
-      const contents = kind === 'csv' ? toCsv(rows) : toJson(rows);
+      const exported = (selected.size ? data.rows.filter((row) => selected.has(row.channelId)) : data.rows).map((row) => exportRowFromChannel(row));
+      const contents = kind === 'csv' ? toCsv(exported) : toJson(exported);
       host.exportFile(datedName('ytman-channels', kind), contents, kind === 'csv' ? 'text/csv' : 'application/json');
     }
 
@@ -300,7 +295,7 @@ export const subCleanerTool: YtmanTool = {
       });
       if (!confirmed) return;
       host.setBulkRunning(true);
-      render();
+      refresh();
       const dialog = host.progress('Unsubscribing');
       const queue = new BulkQueue(chosen, {
         delayMs: host.getSettings().bulkDelayMs,
@@ -327,15 +322,21 @@ export const subCleanerTool: YtmanTool = {
       } finally {
         dialog.finish();
         host.setBulkRunning(false);
-        render();
+        refresh();
       }
     }
 
-    const onRender = () => render();
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, 200);
+    };
+    const onRender = () => refresh();
     container.addEventListener('ytman-render', onRender);
     const unsubScan = host.scan.subscribe(schedule);
-    const unsubMarks = host.marks.subscribe(render);
-    render();
+    const unsubMarks = host.marks.subscribe(refresh);
+    clear(container);
+    container.append(root);
+    refresh();
     return () => {
       window.clearTimeout(timer);
       container.removeEventListener('ytman-render', onRender);
@@ -345,12 +346,24 @@ export const subCleanerTool: YtmanTool = {
   },
 };
 
-function rangeField(label: string, value: number, min: number, max: number, display: string, onChange: (value: number) => void): HTMLElement {
-  const input = el('input', { type: 'range', min: String(min), max: String(max), value: String(value) });
-  const output = el('span', { class: 'ytman-range-value' }, [display]);
+function rangeControl(
+  label: string,
+  min: number,
+  max: number,
+  onChange: (value: number) => void,
+): { root: HTMLElement; input: HTMLInputElement; output: HTMLElement } {
+  const input = el('input', { type: 'range', min: String(min), max: String(max) });
+  const output = el('span', { class: 'ytman-range-value' });
   input.addEventListener('change', () => onChange(Number(input.value)));
   input.addEventListener('input', () => {
     output.textContent = input.value;
   });
-  return el('label', { class: 'ytman-field' }, [label, input, output]);
+  return { root: el('label', { class: 'ytman-field' }, [label, input, output]), input, output };
+}
+
+function syncRange(control: { input: HTMLInputElement; output: HTMLElement }, value: number, display: string): void {
+  const editing = document.activeElement === control.input && Number(control.input.value) !== value;
+  if (editing) return;
+  control.input.value = String(value);
+  control.output.textContent = display;
 }

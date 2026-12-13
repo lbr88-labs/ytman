@@ -5,7 +5,7 @@ import { formatWindowLabel } from '../core/window';
 import type { ToolHost } from '../app/host';
 import { discoverSummary, buildRecommendationRows, type RecommendationRow } from '../features/sub-recommendations/view-model';
 import { buildCleanerView, exportRowFromChannel, unsubscribeSummary, type CleanerChannelRow } from '../features/sub-cleaner/view-model';
-import { avatar, clear, el } from './dom';
+import { avatar, clear, el, replaceChildrenPreservingScroll } from './dom';
 import { datedName } from './download';
 import { renderScanPanel } from './scan-panel';
 
@@ -15,6 +15,7 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
   let section: Section = 'unsubscribe';
   const selected = new Set<string>();
   let timer = 0;
+  let listKey = '';
 
   const root = el('div', { class: 'ytman-tool ytman-simple' });
   const scanHost = el('div');
@@ -100,7 +101,7 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
   }
 
   function refresh() {
-    const { cleaner, discover } = data();
+    const { cleaner, discover, snap } = data();
     renderScanPanel(host, scanHost, { variant: 'compact' });
     syncControls();
     skipSummary.textContent = unsubscribeSummary(cleaner.unsubscribeCount, cleaner.keptCount);
@@ -112,30 +113,83 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
     tabSub.className = unsubOn ? 'ytman-tab' : 'ytman-tab is-on';
     tabUnsub.setAttribute('aria-selected', unsubOn ? 'true' : 'false');
     tabSub.setAttribute('aria-selected', unsubOn ? 'false' : 'true');
-    const scroll = list.scrollTop;
-    list.replaceChildren();
-    if (unsubOn) paintUnsubscribe(cleaner.unsubscribeRows);
-    else paintSubscribe(discover);
-    list.scrollTop = scroll;
+    const key = unsubOn ? unsubscribeKey(cleaner, snap.progress.subsFound) : discoverKey(discover);
+    if (key !== listKey) {
+      const switched = listKey !== '' && listKey.slice(0, listKey.indexOf('\n')) !== key.slice(0, key.indexOf('\n'));
+      listKey = key;
+      const nodes = unsubOn ? unsubscribeNodes(cleaner, snap.progress.subsFound) : subscribeNodes(discover);
+      if (switched) {
+        const fragment = document.createDocumentFragment();
+        for (const node of nodes) fragment.append(node);
+        list.replaceChildren(fragment);
+        list.scrollTop = 0;
+      } else {
+        replaceChildrenPreservingScroll(list, nodes);
+      }
+    }
     paintActions(cleaner.unsubscribeRows);
   }
 
-  function paintUnsubscribe(rows: CleanerChannelRow[]) {
+  function unsubscribeKey(cleaner: ReturnType<typeof data>['cleaner'], subsFound: number): string {
+    const rows = cleaner.unsubscribeRows;
+    const lines = ['unsubscribe', String(rows.length)];
     if (!rows.length) {
-      const { snap } = data();
-      list.append(
+      lines.push(subsFound ? 'has-subs' : 'no-subs');
+      return lines.join('\n');
+    }
+    for (const row of rows) {
+      lines.push(
+        [row.channelId, row.name, row.skipPercentLabel, String(row.stats?.watched ?? 0), String(row.stats?.skipped ?? 0), row.avatarUrl ?? '', selected.has(row.channelId) ? '1' : '0'].join(
+          '|',
+        ),
+      );
+    }
+    return lines.join('\n');
+  }
+
+  function discoverKey(rows: RecommendationRow[]): string {
+    const busy = host.isBulkRunning() || host.scan.snapshot().status === 'running';
+    const lines = ['subscribe', busy ? 'busy' : 'ready', String(rows.length)];
+    if (!rows.length) {
+      lines.push(host.scan.snapshot().coverage.scannedCount ? 'scanned' : 'empty');
+      return lines.join('\n');
+    }
+    for (const row of rows) lines.push([row.channelId, row.channelName, String(row.uniqueVideos), row.avatarUrl ?? ''].join('|'));
+    return lines.join('\n');
+  }
+
+  function unsubscribeNodes(cleaner: ReturnType<typeof data>['cleaner'], subsFound: number): HTMLElement[] {
+    const rows = cleaner.unsubscribeRows;
+    if (!rows.length) {
+      return [
         el('div', { class: 'ytman-empty' }, [
-          el('h3', {}, [snap.progress.subsFound ? 'No channels at this skip rate' : 'Nothing scanned yet']),
+          el('h3', {}, [subsFound ? 'No channels at this skip rate' : 'Nothing scanned yet']),
           el('p', {}, [
-            snap.progress.subsFound
+            subsFound
               ? 'Lower the unsubscribe threshold, or keep dragging until the count looks right.'
               : 'Scan reads subscriptions, watch history, and uploads inside the time window.',
           ]),
         ]),
-      );
-      return;
+      ];
     }
-    for (const row of rows) list.append(renderUnsubRow(row));
+    return rows.map(renderUnsubRow);
+  }
+
+  function subscribeNodes(rows: RecommendationRow[]): HTMLElement[] {
+    if (!rows.length) {
+      const scanned = host.scan.snapshot().coverage.scannedCount > 0;
+      return [
+        el('div', { class: 'ytman-empty' }, [
+          el('h3', {}, ['No channels to subscribe to']),
+          el('p', {}, [
+            scanned
+              ? 'Lower the discover threshold to include channels you have watched less often.'
+              : 'Scan watch history to find channels you are not subscribed to.',
+          ]),
+        ]),
+      ];
+    }
+    return rows.map(renderSubRow);
   }
 
   function renderUnsubRow(row: CleanerChannelRow): HTMLElement {
@@ -168,24 +222,6 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
     ]);
   }
 
-  function paintSubscribe(rows: RecommendationRow[]) {
-    if (!rows.length) {
-      const { snap } = data();
-      list.append(
-        el('div', { class: 'ytman-empty' }, [
-          el('h3', {}, ['No channels to subscribe to']),
-          el('p', {}, [
-            snap.coverage.scannedCount
-              ? 'Lower the discover threshold to include channels you have watched less often.'
-              : 'Scan watch history to find channels you are not subscribed to.',
-          ]),
-        ]),
-      );
-      return;
-    }
-    for (const row of rows) list.append(renderSubRow(row));
-  }
-
   function renderSubRow(row: RecommendationRow): HTMLElement {
     const link = el('a', { class: 'ytman-name', href: row.url, target: '_blank', rel: 'noopener noreferrer' }, [row.channelName]);
     const subscribe = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' }, ['Subscribe']);
@@ -209,7 +245,6 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
   function paintActions(rows: CleanerChannelRow[]) {
     if (section !== 'unsubscribe') {
       actions.hidden = true;
-      actions.replaceChildren();
       return;
     }
     actions.hidden = false;
