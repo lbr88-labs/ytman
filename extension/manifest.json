@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ytman",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "YouTube Manager: find subscriptions you skip and channels you have been watching.",
   "minimum_chrome_version": "111",
   "action": {

@@ -19,7 +19,7 @@ describe('subscription row', () => {
     }));
     const storage = new MemoryDriver();
     const repo = new YtmanRepository(storage);
-    await repo.saveSettings({ ...DEFAULT_SETTINGS, quickFilter: 'all', lookback: 10 });
+    await repo.saveSettings({ ...DEFAULT_SETTINGS, quickFilter: 'all', lookback: 10, uiMode: 'advanced' });
     await repo.saveChannels([{ channelId: 'UCslownews00000000000000', name: 'Slow News', fetchedAt: now, source: 'subscriptions' }]);
     await repo.saveVideos({ channelId: 'UCslownews00000000000000', videos, fetchedAt: now, complete: true });
     await repo.saveHistoryEntries([

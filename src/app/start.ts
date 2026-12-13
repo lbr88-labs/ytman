@@ -11,6 +11,7 @@ import { UserMarks } from './user-marks';
 import { downloadFile } from '../ui/download';
 import { confirmDialog, openProgress } from '../ui/modal';
 import { ensureStyles } from '../ui/styles';
+import { mountSimpleDashboard } from '../ui/simple-dashboard';
 import { el } from '../ui/dom';
 
 export interface StartOptions {
@@ -118,11 +119,16 @@ function createShell(input: {
   const app = el('div', { class: 'ytman-app' });
   const toolHost = el('div', { id: 'ytman-tool' });
   const nav = el('nav', { class: 'ytman-nav', role: 'tablist' });
+  const modeToggle = el('div', { class: 'ytman-mode', role: 'group', 'aria-label': 'Display mode' });
   const close = el('button', { id: 'ytman-close', type: 'button', class: 'ytman-btn', 'aria-label': 'Close ytman' }, ['Close']);
+  const headerActions = el('div', { class: 'ytman-header-actions' }, [
+    modeToggle,
+    input.mode === 'overlay' ? close : el('span', { class: 'ytman-muted' }, ['Signed-in session']),
+  ]);
   app.append(
     el('header', { class: 'ytman-header' }, [
       el('div', { class: 'ytman-brand' }, ['ytman', el('span', {}, [`YouTube Manager ${YTMAN_VERSION}`])]),
-      input.mode === 'overlay' ? close : el('span', { class: 'ytman-muted' }, ['Signed-in session']),
+      headerActions,
     ]),
     banner,
     nav,
@@ -146,8 +152,12 @@ function createShell(input: {
     marks: input.marks,
     getSettings: input.getSettings,
     updateSettings(patch: Partial<YtmanSettings>) {
+      const previous = input.getSettings().uiMode;
       input.setSettings(sanitizeSettings({ ...input.getSettings(), ...patch }));
-      toolHost.dispatchEvent(new Event('ytman-render'));
+      if (input.getSettings().uiMode !== previous) {
+        paintMode();
+        mountActive();
+      } else toolHost.dispatchEvent(new Event('ytman-render'));
     },
     confirm: (options: Parameters<ToolHost['confirm']>[0]) => confirmDialog(layer, options),
     notify(message: string, action?: { label: string; run: () => void }) {
@@ -171,6 +181,22 @@ function createShell(input: {
     },
   } satisfies ToolHost;
 
+  function paintMode() {
+    modeToggle.replaceChildren();
+    for (const mode of ['simple', 'advanced'] as const) {
+      const on = input.getSettings().uiMode === mode;
+      const button = el('button', {
+        type: 'button',
+        class: on ? 'ytman-tab is-on' : 'ytman-tab',
+        'aria-pressed': on ? 'true' : 'false',
+      }, [mode === 'simple' ? 'Simple' : 'Advanced']);
+      button.addEventListener('click', () => {
+        if (input.getSettings().uiMode !== mode) hostBase.updateSettings({ uiMode: mode });
+      });
+      modeToggle.append(button);
+    }
+  }
+
   function paintNav() {
     nav.replaceChildren();
     for (const tool of tools) {
@@ -185,11 +211,21 @@ function createShell(input: {
     }
   }
 
-  function activate(tool: YtmanTool) {
+  function mountActive() {
     cleanup();
-    active = tool;
+    const simple = input.getSettings().uiMode !== 'advanced';
+    nav.hidden = simple;
+    if (simple) {
+      cleanup = mountSimpleDashboard(toolHost, hostBase);
+      return;
+    }
     paintNav();
-    cleanup = tool.mount(toolHost, hostBase);
+    cleanup = active.mount(toolHost, hostBase);
+  }
+
+  function activate(tool: YtmanTool) {
+    active = tool;
+    mountActive();
   }
 
   function open() {
@@ -198,7 +234,8 @@ function createShell(input: {
     if (launcher) launcher.hidden = true;
     if (!opened) {
       opened = true;
-      activate(active);
+      paintMode();
+      mountActive();
     }
     if (input.mode === 'overlay') {
       previousOverflow = document.documentElement.style.overflow;

@@ -120,4 +120,96 @@ describe('cleaner filters, whitelist, and would-have-watched ordering', () => {
     });
     expect(missing.rows[0].latestUploadLabel).toBe('Not scanned');
   });
+
+  it('scores uploads inside the time window and ignores older ones', () => {
+    const recent = videos(2, 'r');
+    const oldWatched = {
+      ...videos(1, 'o')[0],
+      publishedAt: NOW - 200 * DAY,
+      publishedText: '200 days ago',
+    };
+    const view = buildCleanerView({
+      channels: [channel('UCgamma0000000000000000', 'Gamma')],
+      videosByChannel: new Map([['UCgamma0000000000000000', cache('UCgamma0000000000000000', [...recent, oldWatched])]]),
+      watchedIds: new Set([oldWatched.videoId]),
+      wouldWatchIds: new Set(),
+      whitelist: new Set(),
+      coverage: exhausted,
+      settings: { ...DEFAULT_SETTINGS, quickFilter: 'all', uiMode: 'simple', windowDays: 90 },
+      now: NOW,
+    });
+    expect(view.rows[0].stats).toMatchObject({ watched: 0, skipped: 2, total: 2 });
+    expect(view.rows[0].videos).toHaveLength(2);
+  });
+
+  it('suggests a lightly skipped channel in simple mode and holds it back in advanced mode', () => {
+    const few = videos(2, 's');
+    const base = {
+      channels: [channel('UCsigma0000000000000000', 'Sigma')],
+      videosByChannel: new Map([['UCsigma0000000000000000', cache('UCsigma0000000000000000', few)]]),
+      watchedIds: new Set<string>(),
+      wouldWatchIds: new Set<string>(),
+      whitelist: new Set<string>(),
+      coverage: exhausted,
+      now: NOW,
+    };
+    const simple = buildCleanerView({
+      ...base,
+      settings: { ...DEFAULT_SETTINGS, uiMode: 'simple', minSkipped: 8, minSkipPercent: 70, quickFilter: 'all' },
+    });
+    expect(simple.rows[0].stats).toMatchObject({ skipped: 2, skipRate: 1 });
+    expect(simple.unsubscribeCount).toBe(1);
+    expect(simple.keptCount).toBe(0);
+    expect(simple.rows[0].suggested).toBe(true);
+
+    const advanced = buildCleanerView({
+      ...base,
+      settings: { ...DEFAULT_SETTINGS, uiMode: 'advanced', minSkipped: 8, minSkipPercent: 70, quickFilter: 'suggested' },
+    });
+    expect(advanced.rows).toHaveLength(0);
+    expect(advanced.unsubscribeCount).toBe(0);
+    expect(advanced.unsubscribeRows).toHaveLength(0);
+
+    const kept = buildCleanerView({
+      ...base,
+      whitelist: new Set(['UCsigma0000000000000000']),
+      settings: { ...DEFAULT_SETTINGS, uiMode: 'simple', minSkipped: 8, minSkipPercent: 70, quickFilter: 'all' },
+    });
+    expect(kept.unsubscribeCount).toBe(0);
+    expect(kept.keptCount).toBe(1);
+    expect(kept.unsubscribeRows).toHaveLength(0);
+  });
+
+  it('counts every subscription that will not be unsubscribed as kept', () => {
+    const hot = videos(10, 'h');
+    const warm = videos(10, 'w');
+    const channels = [channel('UChot0000000000000000000', 'Hot'), channel('UCwarm00000000000000000', 'Warm')];
+    const videosByChannel = new Map<string, VideoCacheEntry>([
+      ['UChot0000000000000000000', cache('UChot0000000000000000000', hot)],
+      ['UCwarm00000000000000000', cache('UCwarm00000000000000000', warm)],
+    ]);
+    const renderAt = (minSkipPercent: number) =>
+      buildCleanerView({
+        channels,
+        videosByChannel,
+        watchedIds: new Set(warm.slice(0, 2).map((video) => video.videoId)),
+        wouldWatchIds: new Set(),
+        whitelist: new Set(),
+        coverage: exhausted,
+        settings: { ...DEFAULT_SETTINGS, uiMode: 'simple', minSkipped: 8, minSkipPercent, quickFilter: 'all' },
+        now: NOW,
+      });
+
+    const at70 = renderAt(70);
+    expect(at70.unsubscribeCount).toBe(2);
+    expect(at70.keptCount).toBe(0);
+    const at90 = renderAt(90);
+    expect(at90.unsubscribeCount).toBe(1);
+    expect(at90.keptCount).toBe(1);
+    for (const percent of [0, 70, 80, 90, 100]) {
+      const view = renderAt(percent);
+      expect(view.unsubscribeCount + view.keptCount).toBe(view.totalChannels);
+      expect(view.totalChannels).toBe(2);
+    }
+  });
 });

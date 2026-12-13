@@ -1,12 +1,14 @@
 import { formatCoverage } from '../core/scoring/coverage';
-import { RECENCY_WINDOWS } from '../core/settings';
+import { MAX_UPLOAD_CAP, MAX_WINDOW_DAYS, MIN_UPLOAD_CAP, MIN_WINDOW_DAYS } from '../core/settings';
+import { formatWindowLabel } from '../core/window';
 import type { ToolHost } from '../app/host';
 import { el } from './dom';
 
-export function renderScanPanel(host: ToolHost, target: HTMLElement): void {
+export function renderScanPanel(host: ToolHost, target: HTMLElement, options?: { variant?: 'compact' | 'full' }): void {
+  const variant = options?.variant ?? 'full';
   const snap = host.scan.snapshot();
   const settings = host.getSettings();
-  const panel = el('section', { class: 'ytman-scan' });
+  const panel = el('section', { class: variant === 'compact' ? 'ytman-scan ytman-scan-compact' : 'ytman-scan' });
   const progress = snap.progress;
   let detail = 'Not started';
   if (snap.status === 'error') detail = snap.error || 'Scan stopped because of an error';
@@ -15,7 +17,9 @@ export function renderScanPanel(host: ToolHost, target: HTMLElement): void {
   } else if (snap.phase === 'history' && (snap.status === 'running' || snap.status === 'paused')) {
     detail = `Reading watch history · ${progress.historyScanned} videos`;
   } else if (snap.phase === 'uploads' && (snap.status === 'running' || snap.status === 'paused')) {
-    detail = `Recent uploads ${progress.uploadsDone}/${progress.uploadsTotal}${progress.uploadErrors ? ` · ${progress.uploadErrors} failed` : ''}`;
+    detail = `Channel uploads ${progress.uploadsDone}/${progress.uploadsTotal}${progress.uploadErrors ? ` · ${progress.uploadErrors} failed` : ''}`;
+  } else if (snap.status === 'done' && host.scan.needsDeeperHistory()) {
+    detail = `History does not cover this window yet · ${progress.historyScanned} videos scanned`;
   } else if (snap.status === 'done') {
     detail = `Scan complete · ${progress.subsFound} subscriptions`;
     if (progress.uploadErrors) detail += ` · ${progress.uploadErrors} channels failed`;
@@ -27,45 +31,29 @@ export function renderScanPanel(host: ToolHost, target: HTMLElement): void {
     snap.status === 'running' ? 'Scanning. ' : snap.status === 'paused' ? 'Paused. ' : '',
     detail,
   ]);
-  const coverage = el('p', { class: 'ytman-muted' }, [formatCoverage(snap.coverage)]);
 
   const primary = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' });
-  const secondary = el('button', { type: 'button', class: 'ytman-btn' }, ['Start over']);
-  const deeper = el('button', { type: 'button', class: 'ytman-btn' }, ['Scan more history']);
-  const running = snap.status === 'running';
-  const pausedActive = snap.status === 'paused' && host.scan.isActive();
-  if (running) {
-    primary.textContent = 'Pause';
-    primary.addEventListener('click', () => host.scan.pause());
-  } else if (pausedActive) {
-    primary.textContent = 'Resume';
-    primary.addEventListener('click', () => host.scan.resume());
-  } else if (snap.phase !== 'done' && (snap.progress.subsFound > 0 || snap.phase !== 'subs')) {
-    primary.textContent = 'Resume scan';
-    primary.addEventListener('click', () => void host.scan.start('resume'));
-  } else if (snap.status === 'done') {
-    primary.textContent = 'Scan again';
-    primary.addEventListener('click', () => void confirmFresh(host));
-  } else {
-    primary.textContent = 'Scan subscriptions';
-    primary.addEventListener('click', () => void host.scan.start('fresh'));
+  const action = primaryScanAction(host);
+  primary.textContent = action.label;
+  primary.disabled = action.disabled;
+  primary.addEventListener('click', () => action.run());
+
+  if (variant === 'compact') {
+    panel.append(primary, status);
+    target.replaceChildren(panel);
+    return;
   }
-  if (host.isBulkRunning()) primary.disabled = true;
+
+  const secondary = el('button', { type: 'button', class: 'ytman-btn' }, ['Start over']);
+  const running = snap.status === 'running';
   secondary.disabled = running || host.isBulkRunning() || snap.progress.subsFound === 0;
   secondary.addEventListener('click', () => void confirmFresh(host));
 
-  const canGoDeeper = Boolean(
-    snap.coverage.continuation &&
-      !snap.coverage.exhausted &&
-      !running &&
-      !pausedActive &&
-      settings.historyScanLimit > snap.coverage.scannedCount,
-  );
-  deeper.disabled = !canGoDeeper;
-  deeper.title = canGoDeeper ? 'Continue the watch-history scan up to the depth you set' : 'Raise the history depth, or history is already fully scanned';
-  deeper.addEventListener('click', () => void host.scan.continueHistory());
-
+  const coverage = el('p', { class: 'ytman-muted' }, [formatCoverage(snap.coverage)]);
   const depth = labeledNumber('History depth', settings.historyScanLimit, 100, 20000, (value) => host.updateSettings({ historyScanLimit: value }));
+  const uploadCap = labeledNumber('Uploads per channel', settings.uploadSafetyCap, MIN_UPLOAD_CAP, MAX_UPLOAD_CAP, (value) =>
+    host.updateSettings({ uploadSafetyCap: value }),
+  );
   const pace = el('details', { class: 'ytman-details' });
   pace.append(el('summary', {}, ['Scan pace']));
   pace.append(
@@ -74,9 +62,26 @@ export function renderScanPanel(host: ToolHost, target: HTMLElement): void {
       labeledNumber('Bulk action delay (ms)', settings.bulkDelayMs, 400, 8000, (value) => host.updateSettings({ bulkDelayMs: value })),
     ]),
   );
+  const windowField = rangeField('Time window', settings.windowDays, MIN_WINDOW_DAYS, MAX_WINDOW_DAYS, formatWindowLabel(settings.windowDays, Date.now()), (value) =>
+    host.updateSettings({ windowDays: value }),
+  );
 
-  panel.append(status, coverage, el('div', { class: 'ytman-row-actions' }, [primary, secondary, deeper]), depth, pace);
+  panel.append(status, coverage, el('div', { class: 'ytman-row-actions' }, [primary, secondary]), windowField, depth, uploadCap, pace);
   target.replaceChildren(panel);
+}
+
+function primaryScanAction(host: ToolHost): { label: string; disabled: boolean; run: () => void } {
+  const snap = host.scan.snapshot();
+  const running = snap.status === 'running';
+  const pausedActive = snap.status === 'paused' && host.scan.isActive();
+  if (host.isBulkRunning()) return { label: 'Scan', disabled: true, run: () => {} };
+  if (running) return { label: 'Pause', disabled: false, run: () => host.scan.pause() };
+  if (pausedActive) return { label: 'Resume', disabled: false, run: () => host.scan.resume() };
+  if (snap.phase !== 'done' && (snap.progress.subsFound > 0 || snap.phase !== 'subs')) {
+    return { label: 'Resume', disabled: false, run: () => void host.scan.start('resume') };
+  }
+  if (host.scan.needsDeeperHistory()) return { label: 'Scan more', disabled: false, run: () => void host.scan.scanForWindow() };
+  return { label: 'Scan', disabled: false, run: () => void host.scan.scanForWindow() };
 }
 
 async function confirmFresh(host: ToolHost): Promise<void> {
@@ -95,14 +100,12 @@ function labeledNumber(label: string, value: number, min: number, max: number, o
   return el('label', { class: 'ytman-field' }, [label, input]);
 }
 
-export function recencyWindowControl(current: number, onPick: (days: number) => void): HTMLElement {
-  const wrap = el('div', { class: 'ytman-chips', role: 'group', 'aria-label': 'Recency window' });
-  for (const days of RECENCY_WINDOWS) {
-    const button = el('button', { type: 'button', class: days === current ? 'ytman-chip is-on' : 'ytman-chip', 'aria-pressed': days === current ? 'true' : 'false' }, [
-      `${days} days`,
-    ]);
-    button.addEventListener('click', () => onPick(days));
-    wrap.append(button);
-  }
-  return wrap;
+function rangeField(label: string, value: number, min: number, max: number, display: string, onChange: (value: number) => void): HTMLElement {
+  const input = el('input', { type: 'range', min: String(min), max: String(max), value: String(value), 'aria-label': label });
+  const output = el('span', { class: 'ytman-range-value' }, [display]);
+  input.addEventListener('input', () => {
+    output.textContent = formatWindowLabel(Number(input.value), Date.now());
+  });
+  input.addEventListener('change', () => onChange(Number(input.value)));
+  return el('label', { class: 'ytman-field ytman-field-wide' }, [label, input, output]);
 }

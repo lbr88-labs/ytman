@@ -1,7 +1,7 @@
 import { BulkQueue } from '../../core/queue/bulk-queue';
 import type { YtmanTool } from '../../app/host';
 import { avatar, clear, el } from '../../ui/dom';
-import { recencyWindowControl, renderScanPanel } from '../../ui/scan-panel';
+import { renderScanPanel } from '../../ui/scan-panel';
 import { buildRecommendationRows, type RecommendationRow } from './view-model';
 
 export const subRecommendationsTool: YtmanTool = {
@@ -40,7 +40,7 @@ export const subRecommendationsTool: YtmanTool = {
       renderScanPanel(host, scanHost);
       root.append(
         el('p', { class: 'ytman-note' }, [
-          `Recommendations use watches from the last ${settings.recencyWindowDays} days. A watch today counts fully; a watch one half-life (${settings.halfLifeDays} days) ago counts half as much. Watches outside the window are ignored, so a channel you binged years ago does not rise to the top.`,
+          `Recommendations use watches from the last ${settings.windowDays} days. A watch today counts fully; a watch one half-life (${settings.halfLifeDays} days) ago counts half as much. Watches outside the window are ignored, so a channel you binged years ago does not rise to the top.`,
         ]),
       );
 
@@ -48,7 +48,7 @@ export const subRecommendationsTool: YtmanTool = {
         type: 'number',
         inputmode: 'numeric',
         min: '1',
-        max: '50',
+        max: '20',
         value: String(settings.minRecentVideos),
       });
       minVideos.addEventListener('change', () => host.updateSettings({ minRecentVideos: Number(minVideos.value) }));
@@ -68,10 +68,6 @@ export const subRecommendationsTool: YtmanTool = {
         render();
       });
       root.append(
-        el('div', { class: 'ytman-block' }, [
-          el('span', { class: 'ytman-label' }, ['Recency window']),
-          recencyWindowControl(settings.recencyWindowDays, (days) => host.updateSettings({ recencyWindowDays: days })),
-        ]),
         el('div', { class: 'ytman-controls' }, [
           el('label', { class: 'ytman-field' }, ['Minimum recent videos', minVideos]),
           el('label', { class: 'ytman-field' }, ['Half-life (days)', halfLife]),

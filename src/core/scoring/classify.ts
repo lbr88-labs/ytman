@@ -61,9 +61,13 @@ export function formatBreakdown(stats: SkipStats): string {
   return parts.join(' · ');
 }
 
-export function isSuggested(stats: SkipStats, threshold: { minSkipped: number; minSkipPercent: number }): boolean {
-  if (stats.considered === 0) return false;
-  return stats.skipped >= threshold.minSkipped && stats.skipRate * 100 >= threshold.minSkipPercent - 1e-6;
+export function isSuggested(
+  stats: SkipStats,
+  threshold: { minSkipped: number; minSkipPercent: number; applyMinSkipped?: boolean },
+): boolean {
+  if (stats.considered === 0 || stats.total < 1) return false;
+  if (threshold.applyMinSkipped !== false && stats.skipped < threshold.minSkipped) return false;
+  return stats.skipRate * 100 >= threshold.minSkipPercent - 1e-6;
 }
 
 export function isZeroWatched(stats: SkipStats | null): boolean {

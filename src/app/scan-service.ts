@@ -1,6 +1,7 @@
 import { enrichHistoryNames, missingChannelName } from '../core/youtube/channel-name';
 import { computeCoverage, emptyCoverage } from '../core/scoring/coverage';
-import { UPLOAD_CACHE_TTL_MS, UPLOAD_FETCH_LIMIT } from '../core/settings';
+import { UPLOAD_CACHE_TTL_MS } from '../core/settings';
+import { cacheCoversCutoff, historyNeedsExtend, uploadScanCutoff, windowCutoffMs } from '../core/window';
 import type { YtmanRepository } from '../core/storage/repository';
 import { toChannelRecord } from '../core/storage/repository';
 import type { CoverageFlags } from '../core/storage/repository';
@@ -68,6 +69,8 @@ export class ScanService {
   private error: string | undefined;
   private pauseRequested = false;
   private abortRequested = false;
+  /** User asked to rescan uploads even when the cache is still inside its TTL. */
+  private forceUploads = false;
   private resumeResolvers: (() => void)[] = [];
   private runPromise: Promise<void> | null = null;
   private readonly listeners = new Set<() => void>();
@@ -176,22 +179,53 @@ export class ScanService {
   }
 
   async restart(): Promise<void> {
+    this.forceUploads = false;
     await this.cancel();
     return this.start('fresh');
   }
 
-  async continueHistory(): Promise<void> {
+  needsDeeperHistory(): boolean {
+    const settings = this.deps.getSettings();
+    return historyNeedsExtend(this.coverage, this.now(), settings.windowDays, settings.historyScanLimit);
+  }
+
+  /**
+   * Scan, resume, or extend. Widening the time window continues watch history
+   * from the saved continuation and does not clear subscriptions or history.
+   */
+  async scanForWindow(): Promise<void> {
     if (this.isActive()) return;
-    const flags = await this.deps.repo.getCoverageFlags();
-    if (!flags?.continuation || flags.exhausted) return;
-    const checkpoint = (await this.deps.repo.getCheckpoint()) ?? initialCheckpoint(this.now());
-    checkpoint.phase = 'history';
-    checkpoint.historyContinuation = flags.continuation;
-    checkpoint.historyScanned = flags.scannedCount;
-    checkpoint.updatedAt = this.now();
-    await this.deps.repo.saveCheckpoint(checkpoint);
-    this.checkpoint = checkpoint;
+    const started = this.channels.length > 0 || this.checkpoint.phase !== 'subs' || this.checkpoint.historyScanned > 0;
+    if (this.checkpoint.phase !== 'done' && started) return this.start('resume');
+    if (this.needsDeeperHistory()) {
+      await this.armHistoryExtend();
+      return this.start('resume');
+    }
+    if (this.checkpoint.phase === 'done') {
+      this.forceUploads = true;
+      this.checkpoint.phase = 'subs';
+      this.checkpoint.subContinuation = undefined;
+      this.checkpoint.uploadIndex = 0;
+      this.checkpoint.updatedAt = this.now();
+      await this.deps.repo.saveCheckpoint(this.checkpoint);
+      return this.start('resume');
+    }
+    return this.start('fresh');
+  }
+
+  async continueHistory(): Promise<void> {
+    if (this.isActive() || !this.needsDeeperHistory()) return;
+    await this.armHistoryExtend();
     return this.start('resume');
+  }
+
+  private async armHistoryExtend(): Promise<void> {
+    this.checkpoint.phase = 'history';
+    this.checkpoint.historyContinuation = this.coverage.continuation;
+    this.checkpoint.historyScanned = this.coverage.scannedCount;
+    this.checkpoint.uploadIndex = 0;
+    this.checkpoint.updatedAt = this.now();
+    await this.deps.repo.saveCheckpoint(this.checkpoint);
   }
 
   async noteUnsubscribed(channelId: string, at: number): Promise<void> {
@@ -342,13 +376,26 @@ export class ScanService {
     this.coverage = computeCoverage(this.history, flags, this.now());
   }
 
+  private historyCutoff(): number {
+    return windowCutoffMs(this.now(), this.deps.getSettings().windowDays);
+  }
+
+  private reachedHistoryWindow(): boolean {
+    const oldest = this.coverage.oldestWatchedAt;
+    if (oldest == null) return false;
+    return oldest <= this.historyCutoff();
+  }
+
   private async scanHistory(): Promise<void> {
+    // An earlier pass already walked history to its end. Scanning again should
+    // not start over from the newest page.
+    if (!this.checkpoint.historyContinuation && this.checkpoint.historyScanned > 0) return;
     const seenTokens = new Set<string>();
     let continuation = this.checkpoint.historyContinuation;
     let pages = 0;
-    let exhausted = false;
     let historyPaused = false;
-    while (pages < 800 && this.checkpoint.historyScanned < this.deps.getSettings().historyScanLimit) {
+    while (pages < 2000 && this.checkpoint.historyScanned < this.deps.getSettings().historyScanLimit) {
+      if (this.reachedHistoryWindow()) break;
       await this.gate();
       const page = await this.deps.session.historyPage(continuation);
       if (page.entries.length) {
@@ -361,10 +408,9 @@ export class ScanService {
       continuation = page.continuation;
       this.checkpoint.historyContinuation = continuation;
       historyPaused = page.historyPaused;
-      exhausted = !continuation || page.entries.length === 0;
-      if (historyPaused) exhausted = false;
+      const exhausted = (!continuation || page.entries.length === 0) && !historyPaused;
       const flags: CoverageFlags = {
-        exhausted: exhausted && !historyPaused,
+        exhausted,
         historyPaused,
         scannedCount: this.checkpoint.historyScanned,
         updatedAt: this.now(),
@@ -374,14 +420,14 @@ export class ScanService {
       this.checkpoint.updatedAt = this.now();
       await this.deps.repo.saveCheckpoint(this.checkpoint);
       this.emit();
-      if (historyPaused || exhausted) break;
+      if (historyPaused || exhausted || this.reachedHistoryWindow()) break;
       if (continuation && seenTokens.has(continuation)) break;
       if (continuation) seenTokens.add(continuation);
       pages += 1;
       await this.pace();
     }
     await this.enrichMissingNames();
-    if (!historyPaused && this.checkpoint.historyScanned >= this.deps.getSettings().historyScanLimit) {
+    if (!historyPaused && !this.coverage.exhausted && this.checkpoint.historyScanned >= this.deps.getSettings().historyScanLimit) {
       const flags = (await this.deps.repo.getCoverageFlags()) ?? {
         exhausted: false,
         historyPaused: false,
@@ -391,38 +437,57 @@ export class ScanService {
       };
       flags.scannedCount = this.checkpoint.historyScanned;
       flags.continuation = continuation;
+      flags.exhausted = false;
       await this.refreshCoverage(flags);
     }
   }
 
-  private async fetchRecent(channelId: string): Promise<{ videos: VideoCacheEntry['videos']; complete: boolean }> {
-    const videos = [];
-    const seen = new Set<string>();
-    let continuation: string | undefined;
+  private uploadCutoff(): number {
+    const settings = this.deps.getSettings();
+    return uploadScanCutoff(this.now(), settings.windowDays, this.coverage, settings.historyScanLimit);
+  }
+
+  private async fetchUploads(
+    channelId: string,
+    seed?: VideoCacheEntry,
+  ): Promise<{ videos: VideoCacheEntry['videos']; complete: boolean; continuation?: string }> {
+    const cutoff = this.uploadCutoff();
+    const cap = this.deps.getSettings().uploadSafetyCap;
+    const videos = seed ? [...seed.videos] : [];
+    const seen = new Set(videos.map((video) => video.videoId));
+    let continuation = seed?.continuation;
     let pages = 0;
-    while (videos.length < UPLOAD_FETCH_LIMIT && pages < 6) {
+    const passedCutoff = () => videos.some((video) => video.publishedAt != null && video.publishedAt < cutoff);
+    if (passedCutoff() || videos.length >= cap) {
+      return { videos, complete: !continuation, continuation };
+    }
+    while (pages < 40 && videos.length < cap) {
       await this.gate();
       const page = await this.deps.session.uploadsPage(channelId, continuation);
       for (const video of page.videos) {
         if (seen.has(video.videoId)) continue;
         seen.add(video.videoId);
         videos.push(video);
-        if (videos.length >= UPLOAD_FETCH_LIMIT) break;
       }
       pages += 1;
-      if (!page.continuation || page.videos.length === 0) return { videos, complete: true };
+      const ended = !page.continuation || page.videos.length === 0;
+      if (ended || passedCutoff() || videos.length >= cap) {
+        return { videos, complete: ended, continuation: ended ? undefined : page.continuation };
+      }
       continuation = page.continuation;
-      if (videos.length >= UPLOAD_FETCH_LIMIT) break;
       await this.pace();
     }
-    return { videos, complete: videos.length < UPLOAD_FETCH_LIMIT };
+    return { videos, complete: false, continuation };
   }
 
   private async scanUploads(): Promise<void> {
+    const force = this.forceUploads;
+    this.forceUploads = false;
     const ids = this.channels
       .filter((channel) => channel.source === 'subscriptions' && !channel.unsubscribedAt)
       .map((channel) => channel.channelId);
     let index = this.checkpoint.uploadIndex;
+    const settings = () => this.deps.getSettings();
     while (index < ids.length) {
       await this.gate();
       const channel = this.channels.find((item) => item.channelId === ids[index]);
@@ -432,15 +497,20 @@ export class ScanService {
         continue;
       }
       const cached = this.videos.get(channel.channelId);
-      const fresh = cached && !cached.error && this.now() - cached.fetchedAt < UPLOAD_CACHE_TTL_MS && (cached.complete || cached.videos.length >= UPLOAD_FETCH_LIMIT);
+      const cutoff = this.uploadCutoff();
+      const fresh = !force && cached && cacheCoversCutoff(cached, cutoff, settings().uploadSafetyCap, this.now(), UPLOAD_CACHE_TTL_MS);
       if (!fresh) {
+        const keepSeed =
+          !force &&
+          Boolean(cached && !cached.error && cached.continuation && this.now() - cached.fetchedAt < UPLOAD_CACHE_TTL_MS);
         try {
-          const result = await this.fetchRecent(channel.channelId);
+          const result = await this.fetchUploads(channel.channelId, keepSeed ? cached : undefined);
           const entry: VideoCacheEntry = {
             channelId: channel.channelId,
             videos: result.videos,
             fetchedAt: this.now(),
             complete: result.complete,
+            continuation: result.continuation,
           };
           this.videos.set(channel.channelId, entry);
           await this.deps.repo.saveVideos(entry);
@@ -468,12 +538,13 @@ export class ScanService {
     for (const channelId of failed) {
       await this.gate();
       try {
-        const result = await this.fetchRecent(channelId);
+        const result = await this.fetchUploads(channelId);
         const entry: VideoCacheEntry = {
           channelId,
           videos: result.videos,
           fetchedAt: this.now(),
           complete: result.complete,
+          continuation: result.continuation,
         };
         this.videos.set(channelId, entry);
         await this.deps.repo.saveVideos(entry);

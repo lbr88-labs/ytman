@@ -1,9 +1,9 @@
 import { channelUrl, videoUrl, type ExportRow } from '../../core/export/table';
 import { classifyVideo, formatBreakdown, isInactive, isSuggested, isZeroWatched, summarize } from '../../core/scoring/classify';
 import { matchesFilter, selectMatching, sortChannels, type FilterableChannel } from '../../core/scoring/filter';
-import { videosInLookback } from '../../core/settings';
 import type { ChannelRecord, HistoryCoverage, SkipStats, VideoCacheEntry, VideoItem, WatchStatus, YtmanSettings } from '../../core/types';
 import { formatWhen } from '../../core/time';
+import { videosInWindow, windowCutoffMs } from '../../core/window';
 
 export interface CleanerVideoRow {
   videoId: string;
@@ -30,8 +30,17 @@ export interface CleanerChannelRow extends FilterableChannel {
 
 export interface CleanerView {
   rows: CleanerChannelRow[];
+  /** Suggested, not-kept channels. Independent of the advanced quick filter. */
+  unsubscribeRows: CleanerChannelRow[];
   totalChannels: number;
   selectableIds: string[];
+  unsubscribeCount: number;
+  /** Subscriptions that will not be unsubscribed. Always `totalChannels - unsubscribeCount`. */
+  keptCount: number;
+}
+
+export function unsubscribeSummary(unsubscribe: number, kept: number): string {
+  return `${unsubscribe} to unsubscribe · ${kept} kept`;
 }
 
 function latestUploadAt(videos: readonly VideoItem[]): number | null {
@@ -63,17 +72,25 @@ export function buildCleanerView(input: {
     wouldWatchIds: input.wouldWatchIds,
     coverage: input.coverage,
   };
+  const cutoff = windowCutoffMs(input.now, input.settings.windowDays);
+  const applyMinSkipped = input.settings.uiMode === 'advanced';
   const built: CleanerChannelRow[] = [];
   for (const channel of input.channels) {
     if (channel.source !== 'subscriptions' || channel.unsubscribedAt) continue;
     const cache = input.videosByChannel.get(channel.channelId);
     const uploadsScanned = Boolean(cache && !cache.error);
-    const windowVideos = cache ? videosInLookback(cache.videos, input.settings.lookback) : [];
+    const windowVideos = cache ? videosInWindow(cache.videos, cutoff) : [];
     const statuses = uploadsScanned ? windowVideos.map((video) => classifyVideo(video, context)) : [];
     const stats = uploadsScanned ? summarize(statuses) : null;
     const latest = cache ? latestUploadAt(cache.videos) : null;
     const whitelisted = input.whitelist.has(channel.channelId);
-    const suggested = stats ? isSuggested(stats, input.settings) : false;
+    const suggested = stats
+      ? isSuggested(stats, {
+          minSkipped: input.settings.minSkipped,
+          minSkipPercent: input.settings.minSkipPercent,
+          applyMinSkipped,
+        })
+      : false;
     const inactive = isInactive(
       { scanned: uploadsScanned, videoCount: cache?.videos.length ?? 0, latestUploadAt: latest },
       input.now,
@@ -83,7 +100,8 @@ export function buildCleanerView(input: {
     const newest = windowVideos[0];
     let latestUploadLabel = 'Not scanned';
     if (cache?.error) latestUploadLabel = 'Could not load';
-    else if (uploadsScanned && windowVideos.length === 0) latestUploadLabel = 'No videos found';
+    else if (uploadsScanned && (cache?.videos.length ?? 0) === 0) latestUploadLabel = 'No videos found';
+    else if (uploadsScanned && windowVideos.length === 0) latestUploadLabel = 'No videos in this window';
     else if (newest?.publishedText) latestUploadLabel = newest.publishedText;
     else if (latest != null) latestUploadLabel = formatWhen(latest, input.now);
     else if (uploadsScanned) latestUploadLabel = 'Date unavailable';
@@ -118,12 +136,24 @@ export function buildCleanerView(input: {
     });
   }
 
+  let unsubscribeCount = 0;
+  const candidates: CleanerChannelRow[] = [];
+  for (const row of built) {
+    if (!row.suggested || row.whitelisted) continue;
+    unsubscribeCount += 1;
+    candidates.push(row);
+  }
+  // Simple mode: kept is every subscription that will not be unsubscribed.
+  const keptCount = built.length - unsubscribeCount;
   const filtered = built.filter((row) => matchesFilter(row, input.settings.quickFilter, input.settings.query));
   const rows = sortChannels(filtered, input.settings.sortKey, input.settings.sortDir);
   return {
     rows,
+    unsubscribeRows: sortChannels(candidates, 'skipRate', 'desc'),
     totalChannels: built.length,
     selectableIds: selectMatching(rows),
+    unsubscribeCount,
+    keptCount,
   };
 }
 

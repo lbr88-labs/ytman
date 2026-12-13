@@ -22,6 +22,18 @@ describe('deliverable metadata', () => {
     expect(matches).toHaveLength(2);
   });
 
+  it('bumps the in-app version together with the package, manifest, and userscript header', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
+    expect(pkg.version).toBe('0.2.0');
+    expect(readFileSync('src/version.ts', 'utf8')).toContain("export const YTMAN_VERSION = '0.2.0'");
+    const header = readFileSync('scripts/userscript-header.txt', 'utf8');
+    expect(header).toContain('// @version      0.2.0');
+    expect(header).toContain('// @homepageURL  https://github.com/lbr88-labs/ytman');
+    expect(header).toContain('// @updateURL    https://raw.githubusercontent.com/lbr88-labs/ytman/main/ytman.user.js');
+    expect(header).toContain('// @downloadURL  https://raw.githubusercontent.com/lbr88-labs/ytman/main/ytman.user.js');
+    expect(JSON.parse(readFileSync('extension/manifest.json', 'utf8')).version).toBe('0.2.0');
+  });
+
   it('ships a Manifest V3 extension limited to YouTube', () => {
     const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
     const manifest = JSON.parse(readFileSync('extension/manifest.json', 'utf8'));
