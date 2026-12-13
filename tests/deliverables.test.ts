@@ -2,6 +2,15 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 describe('deliverable metadata', () => {
+  it('publishes a generated userscript that can auto-update from GitHub main', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
+    const script = readFileSync('ytman.user.js', 'utf8');
+    const version = script.match(/\/\/ @version\s+(\S+)/)?.[1];
+    expect(script).toContain('// @updateURL    https://raw.githubusercontent.com/lbr88-labs/ytman/main/ytman.user.js');
+    expect(script).toContain('// @downloadURL  https://raw.githubusercontent.com/lbr88-labs/ytman/main/ytman.user.js');
+    expect(version).toBe(pkg.version);
+  });
+
   it('keeps the userscript matches and grants minimal', () => {
     const header = readFileSync('scripts/userscript-header.txt', 'utf8');
     expect(header).toContain('// @match        https://www.youtube.com/*');
@@ -14,8 +23,10 @@ describe('deliverable metadata', () => {
   });
 
   it('ships a Manifest V3 extension limited to YouTube', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
     const manifest = JSON.parse(readFileSync('extension/manifest.json', 'utf8'));
     expect(manifest.manifest_version).toBe(3);
+    expect(manifest.version).toBe(pkg.version);
     expect(manifest.background.service_worker).toBe('background.js');
     expect(manifest.host_permissions).toEqual(['https://www.youtube.com/*', 'https://m.youtube.com/*']);
     expect(manifest.permissions).toEqual(['tabs', 'scripting']);

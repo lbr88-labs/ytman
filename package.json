@@ -1,6 +1,6 @@
 {
   "name": "ytman",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "YouTube Manager: find subscriptions you skip and channels you have been watching, in your signed-in browser session.",
   "license": "MIT",
