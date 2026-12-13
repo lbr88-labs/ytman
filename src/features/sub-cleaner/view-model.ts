@@ -35,6 +35,7 @@ export interface CleanerView {
   totalChannels: number;
   selectableIds: string[];
   unsubscribeCount: number;
+  /** Subscriptions that will not be unsubscribed. Always `totalChannels - unsubscribeCount`. */
   keptCount: number;
 }
 
@@ -136,16 +137,14 @@ export function buildCleanerView(input: {
   }
 
   let unsubscribeCount = 0;
-  let keptCount = 0;
   const candidates: CleanerChannelRow[] = [];
   for (const row of built) {
-    if (!row.suggested) continue;
-    if (row.whitelisted) keptCount += 1;
-    else {
-      unsubscribeCount += 1;
-      candidates.push(row);
-    }
+    if (!row.suggested || row.whitelisted) continue;
+    unsubscribeCount += 1;
+    candidates.push(row);
   }
+  // Simple mode: kept is every subscription that will not be unsubscribed.
+  const keptCount = built.length - unsubscribeCount;
   const filtered = built.filter((row) => matchesFilter(row, input.settings.quickFilter, input.settings.query));
   const rows = sortChannels(filtered, input.settings.sortKey, input.settings.sortDir);
   return {

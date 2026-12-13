@@ -179,4 +179,37 @@ describe('cleaner filters, whitelist, and would-have-watched ordering', () => {
     expect(kept.keptCount).toBe(1);
     expect(kept.unsubscribeRows).toHaveLength(0);
   });
+
+  it('counts every subscription that will not be unsubscribed as kept', () => {
+    const hot = videos(10, 'h');
+    const warm = videos(10, 'w');
+    const channels = [channel('UChot0000000000000000000', 'Hot'), channel('UCwarm00000000000000000', 'Warm')];
+    const videosByChannel = new Map<string, VideoCacheEntry>([
+      ['UChot0000000000000000000', cache('UChot0000000000000000000', hot)],
+      ['UCwarm00000000000000000', cache('UCwarm00000000000000000', warm)],
+    ]);
+    const renderAt = (minSkipPercent: number) =>
+      buildCleanerView({
+        channels,
+        videosByChannel,
+        watchedIds: new Set(warm.slice(0, 2).map((video) => video.videoId)),
+        wouldWatchIds: new Set(),
+        whitelist: new Set(),
+        coverage: exhausted,
+        settings: { ...DEFAULT_SETTINGS, uiMode: 'simple', minSkipped: 8, minSkipPercent, quickFilter: 'all' },
+        now: NOW,
+      });
+
+    const at70 = renderAt(70);
+    expect(at70.unsubscribeCount).toBe(2);
+    expect(at70.keptCount).toBe(0);
+    const at90 = renderAt(90);
+    expect(at90.unsubscribeCount).toBe(1);
+    expect(at90.keptCount).toBe(1);
+    for (const percent of [0, 70, 80, 90, 100]) {
+      const view = renderAt(percent);
+      expect(view.unsubscribeCount + view.keptCount).toBe(view.totalChannels);
+      expect(view.totalChannels).toBe(2);
+    }
+  });
 });
