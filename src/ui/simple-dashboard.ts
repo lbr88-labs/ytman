@@ -14,6 +14,7 @@ type Section = 'unsubscribe' | 'subscribe';
 export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): () => void {
   let section: Section = 'unsubscribe';
   const selected = new Set<string>();
+  const subscribing = new Set<string>();
   let timer = 0;
   let listKey = '';
 
@@ -148,13 +149,16 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
   }
 
   function discoverKey(rows: RecommendationRow[]): string {
-    const busy = host.isBulkRunning() || host.scan.snapshot().status === 'running';
-    const lines = ['subscribe', busy ? 'busy' : 'ready', String(rows.length)];
+    const lines = ['subscribe', host.isBulkRunning() ? 'busy' : 'ready', String(rows.length)];
     if (!rows.length) {
       lines.push(host.scan.snapshot().coverage.scannedCount ? 'scanned' : 'empty');
       return lines.join('\n');
     }
-    for (const row of rows) lines.push([row.channelId, row.channelName, String(row.uniqueVideos), row.avatarUrl ?? ''].join('|'));
+    for (const row of rows) {
+      lines.push(
+        [row.channelId, row.channelName, String(row.uniqueVideos), row.avatarUrl ?? '', subscribing.has(row.channelId) ? '1' : '0'].join('|'),
+      );
+    }
     return lines.join('\n');
   }
 
@@ -212,10 +216,12 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
     return el('article', { class: 'ytman-row is-suggested' }, [
       el('div', { class: 'ytman-row-head' }, [
         el('label', { class: 'ytman-check' }, [checkbox]),
-        avatar(row.avatarUrl, row.name, 'ytman-avatar'),
-        el('div', { class: 'ytman-row-text' }, [
-          el('div', { class: 'ytman-name-line' }, [link, el('span', { class: 'ytman-pct' }, [row.skipPercentLabel])]),
-          el('div', { class: 'ytman-breakdown' }, [`${watched} watched · ${skipped} skipped`]),
+        el('div', { class: 'ytman-identity' }, [
+          avatar(row.avatarUrl, row.name, 'ytman-avatar'),
+          el('div', { class: 'ytman-row-text' }, [
+            el('div', { class: 'ytman-name-line' }, [link, el('span', { class: 'ytman-pct' }, [row.skipPercentLabel])]),
+            el('div', { class: 'ytman-breakdown' }, [`${watched} watched · ${skipped} skipped`]),
+          ]),
         ]),
         el('div', { class: 'ytman-row-buttons' }, [keep]),
       ]),
@@ -224,8 +230,9 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
 
   function renderSubRow(row: RecommendationRow): HTMLElement {
     const link = el('a', { class: 'ytman-name', href: row.url, target: '_blank', rel: 'noopener noreferrer' }, [row.channelName]);
-    const subscribe = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' }, ['Subscribe']);
-    subscribe.disabled = host.isBulkRunning() || host.scan.snapshot().status === 'running';
+    const pending = subscribing.has(row.channelId);
+    const subscribe = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' }, [pending ? 'Subscribing…' : 'Subscribe']);
+    subscribe.disabled = host.isBulkRunning() || pending;
     subscribe.addEventListener('click', () => void subscribeOne(row, subscribe));
     const dismiss = el('button', { type: 'button', class: 'ytman-btn' }, ['Dismiss']);
     dismiss.addEventListener('click', () => {
@@ -235,8 +242,10 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
     const watchedLabel = row.uniqueVideos === 1 ? '1 video watched' : `${row.uniqueVideos} videos watched`;
     return el('article', { class: 'ytman-row' }, [
       el('div', { class: 'ytman-row-head ytman-row-discover' }, [
-        avatar(row.avatarUrl, row.channelName, 'ytman-avatar'),
-        el('div', { class: 'ytman-row-text' }, [link, el('div', { class: 'ytman-breakdown' }, [watchedLabel])]),
+        el('div', { class: 'ytman-identity' }, [
+          avatar(row.avatarUrl, row.channelName, 'ytman-avatar'),
+          el('div', { class: 'ytman-row-text' }, [link, el('div', { class: 'ytman-breakdown' }, [watchedLabel])]),
+        ]),
         el('div', { class: 'ytman-row-buttons' }, [subscribe, dismiss]),
       ]),
     ]);
@@ -259,16 +268,14 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
     });
     const chosen = rows.filter((row) => selected.has(row.channelId));
     const unsubscribe = el('button', { type: 'button', class: 'ytman-btn ytman-btn-danger' }, [`Unsubscribe (${chosen.length})`]);
-    unsubscribe.disabled = chosen.length === 0 || host.isBulkRunning() || host.scan.snapshot().status === 'running';
+    unsubscribe.disabled = chosen.length === 0 || host.isBulkRunning();
     unsubscribe.addEventListener('click', () => void unsubscribeSelected(rows));
     actions.replaceChildren(selectAll, unsubscribe);
   }
 
   async function subscribeOne(row: RecommendationRow, button: HTMLButtonElement) {
-    if (host.scan.snapshot().status === 'running') {
-      host.notify('Pause the scan before subscribing.');
-      return;
-    }
+    if (subscribing.has(row.channelId) || host.isBulkRunning()) return;
+    subscribing.add(row.channelId);
     button.disabled = true;
     button.textContent = 'Subscribing…';
     try {
@@ -277,15 +284,13 @@ export function mountSimpleDashboard(container: HTMLElement, host: ToolHost): ()
       host.notify(`Subscribed to ${row.channelName}`);
     } catch (error) {
       host.notify(error instanceof Error ? error.message : 'Could not subscribe');
+    } finally {
+      subscribing.delete(row.channelId);
+      refresh();
     }
-    refresh();
   }
 
   async function unsubscribeSelected(rows: CleanerChannelRow[]) {
-    if (host.scan.snapshot().status === 'running') {
-      host.notify('Pause the scan before unsubscribing.');
-      return;
-    }
     const chosen = rows.filter((row) => selected.has(row.channelId) && !host.marks.whitelist.has(row.channelId));
     if (!chosen.length) {
       host.notify('Select at least one channel.');

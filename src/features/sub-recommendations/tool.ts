@@ -10,6 +10,7 @@ export const subRecommendationsTool: YtmanTool = {
   hint: 'Channels you watch but do not subscribe to',
   mount(container, host) {
     const selected = new Set<string>();
+    const subscribing = new Set<string>();
     let includeDismissed = false;
     let timer = 0;
     let listKey = '';
@@ -89,6 +90,7 @@ export const subRecommendationsTool: YtmanTool = {
             String(row.lastWatchedAt),
             row.dismissed ? '1' : '0',
             selected.has(row.channelId) ? '1' : '0',
+            subscribing.has(row.channelId) ? '1' : '0',
             row.avatarUrl ?? '',
           ].join('|'),
         );
@@ -113,7 +115,7 @@ export const subRecommendationsTool: YtmanTool = {
       selectAll.textContent = allSelected ? 'Clear selection' : 'Select all';
       selectAll.disabled = visibleIds.length === 0;
       subscribe.textContent = `Subscribe selected (${selected.size})`;
-      subscribe.disabled = selected.size === 0 || host.isBulkRunning() || host.scan.snapshot().status === 'running';
+      subscribe.disabled = selected.size === 0 || host.isBulkRunning();
 
       const key = discoverListKey(data);
       if (key !== listKey) {
@@ -145,8 +147,9 @@ export const subRecommendationsTool: YtmanTool = {
         refresh();
       });
       const link = el('a', { class: 'ytman-name', href: row.url, target: '_blank', rel: 'noopener noreferrer' }, [row.channelName]);
-      const subscribeOneButton = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' }, ['Subscribe']);
-      subscribeOneButton.disabled = host.isBulkRunning();
+      const pending = subscribing.has(row.channelId);
+      const subscribeOneButton = el('button', { type: 'button', class: 'ytman-btn ytman-btn-primary' }, [pending ? 'Subscribing…' : 'Subscribe']);
+      subscribeOneButton.disabled = host.isBulkRunning() || pending;
       subscribeOneButton.addEventListener('click', () => void subscribeOne(row, subscribeOneButton));
       const dismiss = el('button', { type: 'button', class: 'ytman-btn' }, [row.dismissed ? 'Restore' : 'Dismiss']);
       dismiss.addEventListener('click', () => {
@@ -163,11 +166,13 @@ export const subRecommendationsTool: YtmanTool = {
       return el('article', { class: 'ytman-row' }, [
         el('div', { class: 'ytman-row-head' }, [
           el('label', { class: 'ytman-check' }, [checkbox]),
-          avatar(row.avatarUrl, row.channelName, 'ytman-avatar'),
-          el('div', { class: 'ytman-row-text' }, [
-            link,
-            el('div', { class: 'ytman-breakdown' }, [`${row.uniqueVideos} recent videos · last watched ${row.lastWatchedLabel}`]),
-            el('div', { class: 'ytman-meta' }, [`Recency score ${row.scoreLabel}`]),
+          el('div', { class: 'ytman-identity' }, [
+            avatar(row.avatarUrl, row.channelName, 'ytman-avatar'),
+            el('div', { class: 'ytman-row-text' }, [
+              link,
+              el('div', { class: 'ytman-breakdown' }, [`${row.uniqueVideos} recent videos · last watched ${row.lastWatchedLabel}`]),
+              el('div', { class: 'ytman-meta' }, [`Recency score ${row.scoreLabel}`]),
+            ]),
           ]),
           el('div', { class: 'ytman-row-buttons' }, [subscribeOneButton, dismiss]),
         ]),
@@ -175,10 +180,8 @@ export const subRecommendationsTool: YtmanTool = {
     }
 
     async function subscribeOne(row: RecommendationRow, button: HTMLButtonElement) {
-      if (host.scan.snapshot().status === 'running') {
-        host.notify('Pause the scan before subscribing.');
-        return;
-      }
+      if (subscribing.has(row.channelId) || host.isBulkRunning()) return;
+      subscribing.add(row.channelId);
       button.disabled = true;
       button.textContent = 'Subscribing…';
       try {
@@ -186,18 +189,15 @@ export const subRecommendationsTool: YtmanTool = {
         await host.scan.noteSubscribed(row.channelId, row.channelName, row.avatarUrl);
         selected.delete(row.channelId);
         host.notify(`Subscribed to ${row.channelName}`);
-        refresh();
       } catch (error) {
         host.notify(error instanceof Error ? error.message : 'Could not subscribe');
+      } finally {
+        subscribing.delete(row.channelId);
         refresh();
       }
     }
 
     async function subscribeSelected(data: RecommendationRow[]) {
-      if (host.scan.snapshot().status === 'running') {
-        host.notify('Pause the scan before subscribing.');
-        return;
-      }
       const chosen = data.filter((row) => selected.has(row.channelId) && !row.dismissed);
       if (!chosen.length) return;
       const confirmed = await host.confirm({
