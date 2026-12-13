@@ -1,11 +1,12 @@
 import * as esbuild from 'esbuild';
-import { mkdirSync, readFileSync, writeFileSync, cpSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync, cpSync, rmSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
+const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
 const header = readFileSync(resolve(root, 'scripts/userscript-header.txt'), 'utf8').trimStart();
 
 rmSync(dist, { recursive: true, force: true });
@@ -46,10 +47,16 @@ cpSync(resolve(root, 'extension/manifest.json'), resolve(extensionOut, 'manifest
 cpSync(resolve(root, 'extension/dashboard.html'), resolve(extensionOut, 'dashboard.html'));
 cpSync(resolve(root, 'extension/icons'), resolve(extensionOut, 'icons'), { recursive: true });
 
-const userscript = readFileSync(resolve(dist, 'ytman.user.js'), 'utf8');
+const userscriptPath = resolve(dist, 'ytman.user.js');
+const userscript = readFileSync(userscriptPath, 'utf8');
 const manifest = JSON.parse(readFileSync(resolve(extensionOut, 'manifest.json'), 'utf8'));
 const problems = [];
 if (!userscript.startsWith('// ==UserScript==')) problems.push('userscript is missing its header');
+if (!userscript.includes(`// @version      ${pkg.version}`)) problems.push(`userscript @version does not match package.json (${pkg.version})`);
+if (!userscript.includes('// @homepageURL  https://github.com/lbr88-labs/ytman')) problems.push('missing @homepageURL');
+if (!userscript.includes('// @updateURL    https://raw.githubusercontent.com/lbr88-labs/ytman/main/ytman.user.js')) problems.push('missing @updateURL');
+if (!userscript.includes('// @downloadURL  https://raw.githubusercontent.com/lbr88-labs/ytman/main/ytman.user.js')) problems.push('missing @downloadURL');
+if (manifest.version !== pkg.version) problems.push(`extension version does not match package.json (${pkg.version})`);
 if (!userscript.includes('// @match        https://www.youtube.com/*')) problems.push('missing www match');
 if (!userscript.includes('// @match        https://m.youtube.com/*')) problems.push('missing mobile match');
 if (!userscript.includes('function classifyVideo') && !userscript.includes('classifyVideo(')) problems.push('bundle dropped classifyVideo');
@@ -68,6 +75,7 @@ if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);
 }
+copyFileSync(userscriptPath, resolve(root, 'ytman.user.js'));
 console.log('ytman build ok');
 
 function writeIcons(dir) {

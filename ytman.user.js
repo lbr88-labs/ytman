@@ -1,10 +1,13 @@
 // ==UserScript==
 // @name         ytman
 // @namespace    ytman
-// @version      0.1.0
+// @version      0.1.1
 // @description  YouTube Manager — subscription cleaner and subscribe recommendations in your signed-in YouTube session.
 // @author       lbr88-labs
 // @license      MIT
+// @homepageURL  https://github.com/lbr88-labs/ytman
+// @updateURL    https://raw.githubusercontent.com/lbr88-labs/ytman/main/ytman.user.js
+// @downloadURL  https://raw.githubusercontent.com/lbr88-labs/ytman/main/ytman.user.js
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
 // @grant        GM_registerMenuCommand
@@ -2328,7 +2331,7 @@
   var tools = [subCleanerTool, subRecommendationsTool];
 
   // src/version.ts
-  var YTMAN_VERSION = "0.1.0";
+  var YTMAN_VERSION = "0.1.1";
 
   // src/app/scan-service.ts
   var ScanAborted = class extends Error {
