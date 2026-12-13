@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ytman
 // @namespace    ytman
-// @version      0.2.1
+// @version      0.2.2
 // @description  YouTube Manager — subscription cleaner and subscribe recommendations in your signed-in YouTube session.
 // @author       lbr88-labs
 // @license      MIT
@@ -2012,7 +2012,7 @@
         exportJson.textContent = selected.size ? "Export selected JSON" : "Export shown JSON";
         const eligibleCount = data.rows.filter((row) => selected.has(row.channelId) && row.selectable).length;
         unsubscribe.textContent = `Unsubscribe selected (${eligibleCount})`;
-        unsubscribe.disabled = eligibleCount === 0 || host.isBulkRunning() || host.scan.snapshot().status === "running";
+        unsubscribe.disabled = eligibleCount === 0 || host.isBulkRunning();
         const key = listSignature(data);
         if (key !== listKey) {
           listKey = key;
@@ -2059,11 +2059,13 @@
         });
         const head = el("div", { class: "ytman-row-head" }, [
           el("label", { class: "ytman-check" }, [checkbox]),
-          avatar(row.avatarUrl, row.name, "ytman-avatar"),
-          el("div", { class: "ytman-row-text" }, [
-            el("div", { class: "ytman-name-line" }, [link, el("span", { class: "ytman-pct" }, [row.skipPercentLabel])]),
-            el("div", { class: "ytman-breakdown" }, [row.breakdown]),
-            el("div", { class: "ytman-meta" }, [`Latest upload: ${row.latestUploadLabel}`])
+          el("div", { class: "ytman-identity" }, [
+            avatar(row.avatarUrl, row.name, "ytman-avatar"),
+            el("div", { class: "ytman-row-text" }, [
+              el("div", { class: "ytman-name-line" }, [link, el("span", { class: "ytman-pct" }, [row.skipPercentLabel])]),
+              el("div", { class: "ytman-breakdown" }, [row.breakdown]),
+              el("div", { class: "ytman-meta" }, [`Latest upload: ${row.latestUploadLabel}`])
+            ])
           ]),
           el("div", { class: "ytman-row-buttons" }, [keep, toggle])
         ]);
@@ -2105,10 +2107,6 @@
         host.exportFile(datedName("ytman-channels", kind), contents, kind === "csv" ? "text/csv" : "application/json");
       }
       async function unsubscribeSelected() {
-        if (host.scan.snapshot().status === "running") {
-          host.notify("Pause the scan before unsubscribing.");
-          return;
-        }
         const chosen = chosenRows();
         if (!chosen.length) {
           host.notify("Select at least one channel that is not kept.");
@@ -2289,6 +2287,7 @@
     hint: "Channels you watch but do not subscribe to",
     mount(container, host) {
       const selected = /* @__PURE__ */ new Set();
+      const subscribing = /* @__PURE__ */ new Set();
       let includeDismissed = false;
       let timer = 0;
       let listKey = "";
@@ -2363,6 +2362,7 @@
               String(row.lastWatchedAt),
               row.dismissed ? "1" : "0",
               selected.has(row.channelId) ? "1" : "0",
+              subscribing.has(row.channelId) ? "1" : "0",
               row.avatarUrl ?? ""
             ].join("|")
           );
@@ -2385,7 +2385,7 @@
         selectAll.textContent = allSelected ? "Clear selection" : "Select all";
         selectAll.disabled = visibleIds.length === 0;
         subscribe.textContent = `Subscribe selected (${selected.size})`;
-        subscribe.disabled = selected.size === 0 || host.isBulkRunning() || host.scan.snapshot().status === "running";
+        subscribe.disabled = selected.size === 0 || host.isBulkRunning();
         const key = discoverListKey(data);
         if (key !== listKey) {
           listKey = key;
@@ -2412,8 +2412,9 @@
           refresh();
         });
         const link = el("a", { class: "ytman-name", href: row.url, target: "_blank", rel: "noopener noreferrer" }, [row.channelName]);
-        const subscribeOneButton = el("button", { type: "button", class: "ytman-btn ytman-btn-primary" }, ["Subscribe"]);
-        subscribeOneButton.disabled = host.isBulkRunning();
+        const pending = subscribing.has(row.channelId);
+        const subscribeOneButton = el("button", { type: "button", class: "ytman-btn ytman-btn-primary" }, [pending ? "Subscribing\u2026" : "Subscribe"]);
+        subscribeOneButton.disabled = host.isBulkRunning() || pending;
         subscribeOneButton.addEventListener("click", () => void subscribeOne(row, subscribeOneButton));
         const dismiss = el("button", { type: "button", class: "ytman-btn" }, [row.dismissed ? "Restore" : "Dismiss"]);
         dismiss.addEventListener("click", () => {
@@ -2430,21 +2431,21 @@
         return el("article", { class: "ytman-row" }, [
           el("div", { class: "ytman-row-head" }, [
             el("label", { class: "ytman-check" }, [checkbox]),
-            avatar(row.avatarUrl, row.channelName, "ytman-avatar"),
-            el("div", { class: "ytman-row-text" }, [
-              link,
-              el("div", { class: "ytman-breakdown" }, [`${row.uniqueVideos} recent videos \xB7 last watched ${row.lastWatchedLabel}`]),
-              el("div", { class: "ytman-meta" }, [`Recency score ${row.scoreLabel}`])
+            el("div", { class: "ytman-identity" }, [
+              avatar(row.avatarUrl, row.channelName, "ytman-avatar"),
+              el("div", { class: "ytman-row-text" }, [
+                link,
+                el("div", { class: "ytman-breakdown" }, [`${row.uniqueVideos} recent videos \xB7 last watched ${row.lastWatchedLabel}`]),
+                el("div", { class: "ytman-meta" }, [`Recency score ${row.scoreLabel}`])
+              ])
             ]),
             el("div", { class: "ytman-row-buttons" }, [subscribeOneButton, dismiss])
           ])
         ]);
       }
       async function subscribeOne(row, button) {
-        if (host.scan.snapshot().status === "running") {
-          host.notify("Pause the scan before subscribing.");
-          return;
-        }
+        if (subscribing.has(row.channelId) || host.isBulkRunning()) return;
+        subscribing.add(row.channelId);
         button.disabled = true;
         button.textContent = "Subscribing\u2026";
         try {
@@ -2452,17 +2453,14 @@
           await host.scan.noteSubscribed(row.channelId, row.channelName, row.avatarUrl);
           selected.delete(row.channelId);
           host.notify(`Subscribed to ${row.channelName}`);
-          refresh();
         } catch (error) {
           host.notify(error instanceof Error ? error.message : "Could not subscribe");
+        } finally {
+          subscribing.delete(row.channelId);
           refresh();
         }
       }
       async function subscribeSelected(data) {
-        if (host.scan.snapshot().status === "running") {
-          host.notify("Pause the scan before subscribing.");
-          return;
-        }
         const chosen = data.filter((row) => selected.has(row.channelId) && !row.dismissed);
         if (!chosen.length) return;
         const confirmed = await host.confirm({
@@ -2522,7 +2520,7 @@
   var tools = [subCleanerTool, subRecommendationsTool];
 
   // src/version.ts
-  var YTMAN_VERSION = "0.2.1";
+  var YTMAN_VERSION = "0.2.2";
 
   // src/app/scan-service.ts
   var ScanAborted = class extends Error {
@@ -2556,6 +2554,8 @@
     forceUploads = false;
     resumeResolvers = [];
     runPromise = null;
+    /** Channels unsubscribed while this service is alive. A later scan page must not resurrect them. */
+    unsubscribedIds = /* @__PURE__ */ new Set();
     listeners = /* @__PURE__ */ new Set();
     now;
     sleep;
@@ -2690,12 +2690,14 @@
       await this.deps.repo.saveCheckpoint(this.checkpoint);
     }
     async noteUnsubscribed(channelId, at) {
+      this.unsubscribedIds.add(channelId);
       const channel = this.channels.find((item) => item.channelId === channelId);
       if (channel) channel.unsubscribedAt = at;
       await this.deps.repo.markUnsubscribed(channelId, at);
       this.emit();
     }
     async noteSubscribed(channelId, name, avatarUrl) {
+      this.unsubscribedIds.delete(channelId);
       const existing = this.channels.find((channel) => channel.channelId === channelId);
       if (existing) {
         existing.unsubscribedAt = void 0;
@@ -2771,8 +2773,21 @@
       }
       this.emit();
     }
+    droppedDuringScan(channelId) {
+      if (this.unsubscribedIds.has(channelId)) return true;
+      return Boolean(this.channels.find((channel) => channel.channelId === channelId)?.unsubscribedAt);
+    }
     mergeChannel(incoming) {
       const index = this.channels.findIndex((channel) => channel.channelId === incoming.channelId);
+      if (this.unsubscribedIds.has(incoming.channelId)) {
+        if (index === -1) return;
+        const existing2 = this.channels[index];
+        if (incoming.name) existing2.name = incoming.name;
+        if (incoming.avatarUrl) existing2.avatarUrl = incoming.avatarUrl;
+        if (incoming.unsubscribeParams) existing2.unsubscribeParams = incoming.unsubscribeParams;
+        if (!existing2.unsubscribedAt) existing2.unsubscribedAt = this.now();
+        return;
+      }
       if (index === -1) {
         this.channels.push(incoming);
         return;
@@ -2781,6 +2796,8 @@
       this.channels[index] = {
         ...existing,
         ...incoming,
+        name: incoming.name || existing.name,
+        avatarUrl: incoming.avatarUrl || existing.avatarUrl,
         source: "subscriptions",
         unsubscribedAt: void 0,
         fetchedAt: incoming.fetchedAt
@@ -2928,7 +2945,7 @@
       while (index < ids.length) {
         await this.gate();
         const channel = this.channels.find((item) => item.channelId === ids[index]);
-        if (!channel || channel.unsubscribedAt) {
+        if (!channel || channel.unsubscribedAt || this.unsubscribedIds.has(ids[index])) {
           index += 1;
           this.checkpoint.uploadIndex = index;
           continue;
@@ -2940,25 +2957,29 @@
           const keepSeed = !force && Boolean(cached && !cached.error && cached.continuation && this.now() - cached.fetchedAt < UPLOAD_CACHE_TTL_MS);
           try {
             const result = await this.fetchUploads(channel.channelId, keepSeed ? cached : void 0);
-            const entry = {
-              channelId: channel.channelId,
-              videos: result.videos,
-              fetchedAt: this.now(),
-              complete: result.complete,
-              continuation: result.continuation
-            };
-            this.videos.set(channel.channelId, entry);
-            await this.deps.repo.saveVideos(entry);
+            if (!this.droppedDuringScan(channel.channelId)) {
+              const entry = {
+                channelId: channel.channelId,
+                videos: result.videos,
+                fetchedAt: this.now(),
+                complete: result.complete,
+                continuation: result.continuation
+              };
+              this.videos.set(channel.channelId, entry);
+              await this.deps.repo.saveVideos(entry);
+            }
           } catch (error) {
-            const entry = {
-              channelId: channel.channelId,
-              videos: cached?.videos ?? [],
-              fetchedAt: this.now(),
-              complete: false,
-              error: error instanceof Error ? error.message : String(error)
-            };
-            this.videos.set(channel.channelId, entry);
-            await this.deps.repo.saveVideos(entry);
+            if (!this.droppedDuringScan(channel.channelId)) {
+              const entry = {
+                channelId: channel.channelId,
+                videos: cached?.videos ?? [],
+                fetchedAt: this.now(),
+                complete: false,
+                error: error instanceof Error ? error.message : String(error)
+              };
+              this.videos.set(channel.channelId, entry);
+              await this.deps.repo.saveVideos(entry);
+            }
           }
           await this.pace();
         }
@@ -2969,11 +2990,13 @@
         if (index % 3 === 0 || index === ids.length) await this.deps.repo.saveCheckpoint(this.checkpoint);
         this.emit();
       }
-      const failed = [...this.videos.values()].filter((entry) => entry.error).map((entry) => entry.channelId);
+      const failed = [...this.videos.values()].filter((entry) => entry.error && !this.droppedDuringScan(entry.channelId)).map((entry) => entry.channelId);
       for (const channelId of failed) {
+        if (this.droppedDuringScan(channelId)) continue;
         await this.gate();
         try {
           const result = await this.fetchUploads(channelId);
+          if (this.droppedDuringScan(channelId)) continue;
           const entry = {
             channelId,
             videos: result.videos,
@@ -2984,6 +3007,7 @@
           this.videos.set(channelId, entry);
           await this.deps.repo.saveVideos(entry);
         } catch (error) {
+          if (this.droppedDuringScan(channelId)) continue;
           const existing = this.videos.get(channelId);
           if (existing) existing.error = error instanceof Error ? error.message : String(error);
         }
@@ -3251,12 +3275,11 @@
 .ytman-live { color: var(--text); font-size: 16px; font-weight: 800; margin: 2px 0 0; overflow-wrap: anywhere; }
 .ytman-sections { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 8px; max-width: 100%; }
 .ytman-sections .ytman-tab { flex: 1 1 140px; max-width: 100%; white-space: normal; text-align: center; line-height: 1.2; min-height: 44px; padding: 8px 10px; }
-.ytman-row-discover { grid-template-columns: 40px minmax(0, 1fr); }
 .ytman-simple, .ytman-tool, #ytman-tool { min-width: 0; max-width: 100%; }
 .ytman-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .ytman-list-head, .ytman-row-actions, .ytman-actions, .ytman-modal-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ytman-list-head p { flex: 1; }
-.ytman-list { flex: 1; overflow: auto; min-height: 0; padding: 0 12px 12px; }
+.ytman-list { flex: 1; overflow: auto; min-height: 0; min-width: 0; padding: 0 12px 12px; }
 .ytman-actions {
   position: sticky;
   bottom: 0;
@@ -3273,25 +3296,28 @@
   border-radius: 16px;
   margin-bottom: 10px;
   overflow: hidden;
+  min-width: 0;
 }
 .ytman-row.is-suggested { box-shadow: inset 3px 0 0 var(--skip); }
 .ytman-row.is-kept { box-shadow: inset 3px 0 0 var(--accent); }
-.ytman-row-head { display: grid; grid-template-columns: 44px 40px minmax(0, 1fr); gap: 8px; padding: 8px; align-items: center; }
-.ytman-row-buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.ytman-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; min-width: 0; }
+.ytman-identity { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.ytman-row-buttons { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .ytman-row-buttons .ytman-btn, .ytman-row-buttons .ytman-keep, .ytman-row-buttons .ytman-expand { flex: 1 1 140px; }
-.ytman-check { display: grid; place-items: center; width: 44px; height: 44px; }
+.ytman-check { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 auto; }
 .ytman-check input { width: 22px; height: 22px; }
 .ytman-avatar-wrap, .ytman-thumb-wrap { display: grid; }
+.ytman-identity > .ytman-avatar-wrap { flex: 0 0 auto; }
 .ytman-avatar, .ytman-avatar-fallback {
   width: 40px; height: 40px; border-radius: 50%; object-fit: cover; background: var(--surface-2);
   display: grid; place-items: center; font-weight: 700;
 }
-.ytman-row-text { min-width: 0; }
-.ytman-name-line { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.ytman-name { color: var(--text); font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }
+.ytman-row-text { flex: 1; min-width: 0; }
+.ytman-name-line { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; min-width: 0; }
+.ytman-name { flex: 1; min-width: 0; color: var(--text); font-weight: 700; text-decoration: none; overflow-wrap: break-word; }
 .ytman-name:hover { text-decoration: underline; }
 .ytman-pct { font-variant-numeric: tabular-nums; font-weight: 800; }
-.ytman-breakdown, .ytman-video-title { overflow-wrap: anywhere; }
+.ytman-breakdown, .ytman-video-title, .ytman-meta { min-width: 0; overflow-wrap: break-word; }
 .ytman-videos { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; }
 .ytman-video { display: flex; gap: 10px; align-items: flex-start; }
 .ytman-thumb, .ytman-thumb-fallback {
@@ -3334,9 +3360,15 @@
   .ytman-video { flex-direction: column; }
   .ytman-thumb, .ytman-thumb-fallback { width: 100%; height: auto; aspect-ratio: 16 / 9; }
 }
+@media (max-width: 799px) {
+  .ytman-row-head { display: flex; flex-wrap: wrap; }
+  .ytman-identity { flex: 1 1 auto; min-width: 0; }
+  .ytman-row-text { flex: 1; min-width: 0; }
+  .ytman-row-buttons { flex: 1 1 100%; }
+  .ytman-name, .ytman-breakdown, .ytman-meta { min-width: 0; }
+}
 @media (min-width: 800px) {
-  .ytman-row-head { grid-template-columns: 44px 40px minmax(0, 1fr) auto; }
-  .ytman-row-buttons { grid-column: auto; flex-wrap: nowrap; }
+  .ytman-row-buttons { flex: 0 0 auto; flex-wrap: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ytman-app * { scroll-behavior: auto; }
@@ -3355,6 +3387,7 @@ ${YTMAN_CSS}`;
   function mountSimpleDashboard(container, host) {
     let section = "unsubscribe";
     const selected = /* @__PURE__ */ new Set();
+    const subscribing = /* @__PURE__ */ new Set();
     let timer = 0;
     let listKey = "";
     const root = el("div", { class: "ytman-tool ytman-simple" });
@@ -3481,13 +3514,16 @@ ${YTMAN_CSS}`;
       return lines.join("\n");
     }
     function discoverKey(rows) {
-      const busy = host.isBulkRunning() || host.scan.snapshot().status === "running";
-      const lines = ["subscribe", busy ? "busy" : "ready", String(rows.length)];
+      const lines = ["subscribe", host.isBulkRunning() ? "busy" : "ready", String(rows.length)];
       if (!rows.length) {
         lines.push(host.scan.snapshot().coverage.scannedCount ? "scanned" : "empty");
         return lines.join("\n");
       }
-      for (const row of rows) lines.push([row.channelId, row.channelName, String(row.uniqueVideos), row.avatarUrl ?? ""].join("|"));
+      for (const row of rows) {
+        lines.push(
+          [row.channelId, row.channelName, String(row.uniqueVideos), row.avatarUrl ?? "", subscribing.has(row.channelId) ? "1" : "0"].join("|")
+        );
+      }
       return lines.join("\n");
     }
     function unsubscribeNodes(cleaner, subsFound) {
@@ -3538,10 +3574,12 @@ ${YTMAN_CSS}`;
       return el("article", { class: "ytman-row is-suggested" }, [
         el("div", { class: "ytman-row-head" }, [
           el("label", { class: "ytman-check" }, [checkbox]),
-          avatar(row.avatarUrl, row.name, "ytman-avatar"),
-          el("div", { class: "ytman-row-text" }, [
-            el("div", { class: "ytman-name-line" }, [link, el("span", { class: "ytman-pct" }, [row.skipPercentLabel])]),
-            el("div", { class: "ytman-breakdown" }, [`${watched} watched \xB7 ${skipped} skipped`])
+          el("div", { class: "ytman-identity" }, [
+            avatar(row.avatarUrl, row.name, "ytman-avatar"),
+            el("div", { class: "ytman-row-text" }, [
+              el("div", { class: "ytman-name-line" }, [link, el("span", { class: "ytman-pct" }, [row.skipPercentLabel])]),
+              el("div", { class: "ytman-breakdown" }, [`${watched} watched \xB7 ${skipped} skipped`])
+            ])
           ]),
           el("div", { class: "ytman-row-buttons" }, [keep])
         ])
@@ -3549,8 +3587,9 @@ ${YTMAN_CSS}`;
     }
     function renderSubRow(row) {
       const link = el("a", { class: "ytman-name", href: row.url, target: "_blank", rel: "noopener noreferrer" }, [row.channelName]);
-      const subscribe = el("button", { type: "button", class: "ytman-btn ytman-btn-primary" }, ["Subscribe"]);
-      subscribe.disabled = host.isBulkRunning() || host.scan.snapshot().status === "running";
+      const pending = subscribing.has(row.channelId);
+      const subscribe = el("button", { type: "button", class: "ytman-btn ytman-btn-primary" }, [pending ? "Subscribing\u2026" : "Subscribe"]);
+      subscribe.disabled = host.isBulkRunning() || pending;
       subscribe.addEventListener("click", () => void subscribeOne(row, subscribe));
       const dismiss = el("button", { type: "button", class: "ytman-btn" }, ["Dismiss"]);
       dismiss.addEventListener("click", () => {
@@ -3560,8 +3599,10 @@ ${YTMAN_CSS}`;
       const watchedLabel = row.uniqueVideos === 1 ? "1 video watched" : `${row.uniqueVideos} videos watched`;
       return el("article", { class: "ytman-row" }, [
         el("div", { class: "ytman-row-head ytman-row-discover" }, [
-          avatar(row.avatarUrl, row.channelName, "ytman-avatar"),
-          el("div", { class: "ytman-row-text" }, [link, el("div", { class: "ytman-breakdown" }, [watchedLabel])]),
+          el("div", { class: "ytman-identity" }, [
+            avatar(row.avatarUrl, row.channelName, "ytman-avatar"),
+            el("div", { class: "ytman-row-text" }, [link, el("div", { class: "ytman-breakdown" }, [watchedLabel])])
+          ]),
           el("div", { class: "ytman-row-buttons" }, [subscribe, dismiss])
         ])
       ]);
@@ -3583,15 +3624,13 @@ ${YTMAN_CSS}`;
       });
       const chosen = rows.filter((row) => selected.has(row.channelId));
       const unsubscribe = el("button", { type: "button", class: "ytman-btn ytman-btn-danger" }, [`Unsubscribe (${chosen.length})`]);
-      unsubscribe.disabled = chosen.length === 0 || host.isBulkRunning() || host.scan.snapshot().status === "running";
+      unsubscribe.disabled = chosen.length === 0 || host.isBulkRunning();
       unsubscribe.addEventListener("click", () => void unsubscribeSelected(rows));
       actions.replaceChildren(selectAll, unsubscribe);
     }
     async function subscribeOne(row, button) {
-      if (host.scan.snapshot().status === "running") {
-        host.notify("Pause the scan before subscribing.");
-        return;
-      }
+      if (subscribing.has(row.channelId) || host.isBulkRunning()) return;
+      subscribing.add(row.channelId);
       button.disabled = true;
       button.textContent = "Subscribing\u2026";
       try {
@@ -3600,14 +3639,12 @@ ${YTMAN_CSS}`;
         host.notify(`Subscribed to ${row.channelName}`);
       } catch (error) {
         host.notify(error instanceof Error ? error.message : "Could not subscribe");
+      } finally {
+        subscribing.delete(row.channelId);
+        refresh();
       }
-      refresh();
     }
     async function unsubscribeSelected(rows) {
-      if (host.scan.snapshot().status === "running") {
-        host.notify("Pause the scan before unsubscribing.");
-        return;
-      }
       const chosen = rows.filter((row) => selected.has(row.channelId) && !host.marks.whitelist.has(row.channelId));
       if (!chosen.length) {
         host.notify("Select at least one channel.");

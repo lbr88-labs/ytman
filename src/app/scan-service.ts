@@ -73,6 +73,8 @@ export class ScanService {
   private forceUploads = false;
   private resumeResolvers: (() => void)[] = [];
   private runPromise: Promise<void> | null = null;
+  /** Channels unsubscribed while this service is alive. A later scan page must not resurrect them. */
+  private readonly unsubscribedIds = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -229,6 +231,7 @@ export class ScanService {
   }
 
   async noteUnsubscribed(channelId: string, at: number): Promise<void> {
+    this.unsubscribedIds.add(channelId);
     const channel = this.channels.find((item) => item.channelId === channelId);
     if (channel) channel.unsubscribedAt = at;
     await this.deps.repo.markUnsubscribed(channelId, at);
@@ -236,6 +239,7 @@ export class ScanService {
   }
 
   async noteSubscribed(channelId: string, name: string, avatarUrl?: string): Promise<void> {
+    this.unsubscribedIds.delete(channelId);
     const existing = this.channels.find((channel) => channel.channelId === channelId);
     if (existing) {
       existing.unsubscribedAt = undefined;
@@ -318,8 +322,22 @@ export class ScanService {
     this.emit();
   }
 
+  private droppedDuringScan(channelId: string): boolean {
+    if (this.unsubscribedIds.has(channelId)) return true;
+    return Boolean(this.channels.find((channel) => channel.channelId === channelId)?.unsubscribedAt);
+  }
+
   private mergeChannel(incoming: ChannelRecord): void {
     const index = this.channels.findIndex((channel) => channel.channelId === incoming.channelId);
+    if (this.unsubscribedIds.has(incoming.channelId)) {
+      if (index === -1) return;
+      const existing = this.channels[index];
+      if (incoming.name) existing.name = incoming.name;
+      if (incoming.avatarUrl) existing.avatarUrl = incoming.avatarUrl;
+      if (incoming.unsubscribeParams) existing.unsubscribeParams = incoming.unsubscribeParams;
+      if (!existing.unsubscribedAt) existing.unsubscribedAt = this.now();
+      return;
+    }
     if (index === -1) {
       this.channels.push(incoming);
       return;
@@ -328,6 +346,8 @@ export class ScanService {
     this.channels[index] = {
       ...existing,
       ...incoming,
+      name: incoming.name || existing.name,
+      avatarUrl: incoming.avatarUrl || existing.avatarUrl,
       source: 'subscriptions',
       unsubscribedAt: undefined,
       fetchedAt: incoming.fetchedAt,
@@ -491,7 +511,7 @@ export class ScanService {
     while (index < ids.length) {
       await this.gate();
       const channel = this.channels.find((item) => item.channelId === ids[index]);
-      if (!channel || channel.unsubscribedAt) {
+      if (!channel || channel.unsubscribedAt || this.unsubscribedIds.has(ids[index])) {
         index += 1;
         this.checkpoint.uploadIndex = index;
         continue;
@@ -505,25 +525,29 @@ export class ScanService {
           Boolean(cached && !cached.error && cached.continuation && this.now() - cached.fetchedAt < UPLOAD_CACHE_TTL_MS);
         try {
           const result = await this.fetchUploads(channel.channelId, keepSeed ? cached : undefined);
-          const entry: VideoCacheEntry = {
-            channelId: channel.channelId,
-            videos: result.videos,
-            fetchedAt: this.now(),
-            complete: result.complete,
-            continuation: result.continuation,
-          };
-          this.videos.set(channel.channelId, entry);
-          await this.deps.repo.saveVideos(entry);
+          if (!this.droppedDuringScan(channel.channelId)) {
+            const entry: VideoCacheEntry = {
+              channelId: channel.channelId,
+              videos: result.videos,
+              fetchedAt: this.now(),
+              complete: result.complete,
+              continuation: result.continuation,
+            };
+            this.videos.set(channel.channelId, entry);
+            await this.deps.repo.saveVideos(entry);
+          }
         } catch (error) {
-          const entry: VideoCacheEntry = {
-            channelId: channel.channelId,
-            videos: cached?.videos ?? [],
-            fetchedAt: this.now(),
-            complete: false,
-            error: error instanceof Error ? error.message : String(error),
-          };
-          this.videos.set(channel.channelId, entry);
-          await this.deps.repo.saveVideos(entry);
+          if (!this.droppedDuringScan(channel.channelId)) {
+            const entry: VideoCacheEntry = {
+              channelId: channel.channelId,
+              videos: cached?.videos ?? [],
+              fetchedAt: this.now(),
+              complete: false,
+              error: error instanceof Error ? error.message : String(error),
+            };
+            this.videos.set(channel.channelId, entry);
+            await this.deps.repo.saveVideos(entry);
+          }
         }
         await this.pace();
       }
@@ -534,11 +558,15 @@ export class ScanService {
       if (index % 3 === 0 || index === ids.length) await this.deps.repo.saveCheckpoint(this.checkpoint);
       this.emit();
     }
-    const failed = [...this.videos.values()].filter((entry) => entry.error).map((entry) => entry.channelId);
+    const failed = [...this.videos.values()]
+      .filter((entry) => entry.error && !this.droppedDuringScan(entry.channelId))
+      .map((entry) => entry.channelId);
     for (const channelId of failed) {
+      if (this.droppedDuringScan(channelId)) continue;
       await this.gate();
       try {
         const result = await this.fetchUploads(channelId);
+        if (this.droppedDuringScan(channelId)) continue;
         const entry: VideoCacheEntry = {
           channelId,
           videos: result.videos,
@@ -549,6 +577,7 @@ export class ScanService {
         this.videos.set(channelId, entry);
         await this.deps.repo.saveVideos(entry);
       } catch (error) {
+        if (this.droppedDuringScan(channelId)) continue;
         const existing = this.videos.get(channelId);
         if (existing) existing.error = error instanceof Error ? error.message : String(error);
       }

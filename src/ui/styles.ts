@@ -124,12 +124,11 @@ export const YTMAN_CSS = `
 .ytman-live { color: var(--text); font-size: 16px; font-weight: 800; margin: 2px 0 0; overflow-wrap: anywhere; }
 .ytman-sections { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 8px; max-width: 100%; }
 .ytman-sections .ytman-tab { flex: 1 1 140px; max-width: 100%; white-space: normal; text-align: center; line-height: 1.2; min-height: 44px; padding: 8px 10px; }
-.ytman-row-discover { grid-template-columns: 40px minmax(0, 1fr); }
 .ytman-simple, .ytman-tool, #ytman-tool { min-width: 0; max-width: 100%; }
 .ytman-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .ytman-list-head, .ytman-row-actions, .ytman-actions, .ytman-modal-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ytman-list-head p { flex: 1; }
-.ytman-list { flex: 1; overflow: auto; min-height: 0; padding: 0 12px 12px; }
+.ytman-list { flex: 1; overflow: auto; min-height: 0; min-width: 0; padding: 0 12px 12px; }
 .ytman-actions {
   position: sticky;
   bottom: 0;
@@ -146,25 +145,28 @@ export const YTMAN_CSS = `
   border-radius: 16px;
   margin-bottom: 10px;
   overflow: hidden;
+  min-width: 0;
 }
 .ytman-row.is-suggested { box-shadow: inset 3px 0 0 var(--skip); }
 .ytman-row.is-kept { box-shadow: inset 3px 0 0 var(--accent); }
-.ytman-row-head { display: grid; grid-template-columns: 44px 40px minmax(0, 1fr); gap: 8px; padding: 8px; align-items: center; }
-.ytman-row-buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.ytman-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; min-width: 0; }
+.ytman-identity { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.ytman-row-buttons { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .ytman-row-buttons .ytman-btn, .ytman-row-buttons .ytman-keep, .ytman-row-buttons .ytman-expand { flex: 1 1 140px; }
-.ytman-check { display: grid; place-items: center; width: 44px; height: 44px; }
+.ytman-check { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 auto; }
 .ytman-check input { width: 22px; height: 22px; }
 .ytman-avatar-wrap, .ytman-thumb-wrap { display: grid; }
+.ytman-identity > .ytman-avatar-wrap { flex: 0 0 auto; }
 .ytman-avatar, .ytman-avatar-fallback {
   width: 40px; height: 40px; border-radius: 50%; object-fit: cover; background: var(--surface-2);
   display: grid; place-items: center; font-weight: 700;
 }
-.ytman-row-text { min-width: 0; }
-.ytman-name-line { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.ytman-name { color: var(--text); font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }
+.ytman-row-text { flex: 1; min-width: 0; }
+.ytman-name-line { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; min-width: 0; }
+.ytman-name { flex: 1; min-width: 0; color: var(--text); font-weight: 700; text-decoration: none; overflow-wrap: break-word; }
 .ytman-name:hover { text-decoration: underline; }
 .ytman-pct { font-variant-numeric: tabular-nums; font-weight: 800; }
-.ytman-breakdown, .ytman-video-title { overflow-wrap: anywhere; }
+.ytman-breakdown, .ytman-video-title, .ytman-meta { min-width: 0; overflow-wrap: break-word; }
 .ytman-videos { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; }
 .ytman-video { display: flex; gap: 10px; align-items: flex-start; }
 .ytman-thumb, .ytman-thumb-fallback {
@@ -207,9 +209,15 @@ export const YTMAN_CSS = `
   .ytman-video { flex-direction: column; }
   .ytman-thumb, .ytman-thumb-fallback { width: 100%; height: auto; aspect-ratio: 16 / 9; }
 }
+@media (max-width: 799px) {
+  .ytman-row-head { display: flex; flex-wrap: wrap; }
+  .ytman-identity { flex: 1 1 auto; min-width: 0; }
+  .ytman-row-text { flex: 1; min-width: 0; }
+  .ytman-row-buttons { flex: 1 1 100%; }
+  .ytman-name, .ytman-breakdown, .ytman-meta { min-width: 0; }
+}
 @media (min-width: 800px) {
-  .ytman-row-head { grid-template-columns: 44px 40px minmax(0, 1fr) auto; }
-  .ytman-row-buttons { grid-column: auto; flex-wrap: nowrap; }
+  .ytman-row-buttons { flex: 0 0 auto; flex-wrap: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ytman-app * { scroll-behavior: auto; }

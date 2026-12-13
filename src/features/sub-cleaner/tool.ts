@@ -176,7 +176,7 @@ export const subCleanerTool: YtmanTool = {
       exportJson.textContent = selected.size ? 'Export selected JSON' : 'Export shown JSON';
       const eligibleCount = data.rows.filter((row) => selected.has(row.channelId) && row.selectable).length;
       unsubscribe.textContent = `Unsubscribe selected (${eligibleCount})`;
-      unsubscribe.disabled = eligibleCount === 0 || host.isBulkRunning() || host.scan.snapshot().status === 'running';
+      unsubscribe.disabled = eligibleCount === 0 || host.isBulkRunning();
 
       const key = listSignature(data);
       if (key !== listKey) {
@@ -228,11 +228,13 @@ export const subCleanerTool: YtmanTool = {
       });
       const head = el('div', { class: 'ytman-row-head' }, [
         el('label', { class: 'ytman-check' }, [checkbox]),
-        avatar(row.avatarUrl, row.name, 'ytman-avatar'),
-        el('div', { class: 'ytman-row-text' }, [
-          el('div', { class: 'ytman-name-line' }, [link, el('span', { class: 'ytman-pct' }, [row.skipPercentLabel])]),
-          el('div', { class: 'ytman-breakdown' }, [row.breakdown]),
-          el('div', { class: 'ytman-meta' }, [`Latest upload: ${row.latestUploadLabel}`]),
+        el('div', { class: 'ytman-identity' }, [
+          avatar(row.avatarUrl, row.name, 'ytman-avatar'),
+          el('div', { class: 'ytman-row-text' }, [
+            el('div', { class: 'ytman-name-line' }, [link, el('span', { class: 'ytman-pct' }, [row.skipPercentLabel])]),
+            el('div', { class: 'ytman-breakdown' }, [row.breakdown]),
+            el('div', { class: 'ytman-meta' }, [`Latest upload: ${row.latestUploadLabel}`]),
+          ]),
         ]),
         el('div', { class: 'ytman-row-buttons' }, [keep, toggle]),
       ]);
@@ -277,10 +279,6 @@ export const subCleanerTool: YtmanTool = {
     }
 
     async function unsubscribeSelected() {
-      if (host.scan.snapshot().status === 'running') {
-        host.notify('Pause the scan before unsubscribing.');
-        return;
-      }
       const chosen = chosenRows();
       if (!chosen.length) {
         host.notify('Select at least one channel that is not kept.');
