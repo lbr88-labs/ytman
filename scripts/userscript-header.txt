@@ -1,0 +1,19 @@
+// ==UserScript==
+// @name         ytman
+// @namespace    ytman
+// @version      0.1.0
+// @description  YouTube Manager — subscription cleaner and subscribe recommendations in your signed-in YouTube session.
+// @author       lbr88-labs
+// @license      MIT
+// @match        https://www.youtube.com/*
+// @match        https://m.youtube.com/*
+// @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
+// @run-at       document-idle
+// @noframes
+// ==/UserScript==
+// Copyright (c) 2026 lbr88-labs. Released under the MIT License.
+// Unminified bundle of the ytman TypeScript source.
+// Shared layers: core/youtube (signed-in InnerTube session), core/storage,
+// core/scoring, features/sub-cleaner, features/sub-recommendations, and the ui shell.
+// Data stays in this browser. Requests go only to YouTube.

@@ -1,0 +1,25 @@
+{
+  "name": "ytman",
+  "version": "0.1.0",
+  "private": true,
+  "description": "YouTube Manager: find subscriptions you skip and channels you have been watching, in your signed-in browser session.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.25.0",
+    "fake-indexeddb": "^6.0.0",
+    "happy-dom": "^16.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}
